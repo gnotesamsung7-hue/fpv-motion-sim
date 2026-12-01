@@ -46,7 +46,26 @@ Pick any of these:
 > so Android says "App not installed". Uninstall the old app first. This deletes the app's saved settings
 > (byte offsets, calibration, your recorded sounds).
 
-## 5. Connect the DJI RC Motion 3
+## 5. Fly with a second phone as the controller (recommended)
+
+Tested Dec 2026: the RC Motion 3 sends no trigger or motion data over USB (only a fixed 13-byte status),
+so a second phone stands in for it.
+
+1. Install FPV Motion Sim on **both** phones.
+2. Put both phones on the same Wi-Fi, **or** turn on the hotspot on one phone and connect the other to it.
+3. On the phone you'll **hold**: open the app → **Phone Controller** → **This phone is the controller**.
+4. On the phone you'll **watch**: open the app and tap **FLY**. Within a few seconds the top-left button turns
+   green: `Phone ✓ 60 Hz`.
+5. Hold the controller phone like the Motion 3: screen up, top pointing forward. Hold it level and tap **Zero / Level**.
+   - Tilt your wrist forward = dive, back = climb
+   - Roll your wrist = bank and turn
+   - Right thumb: slide up on the **TRIGGER** bar for thrust (springs back when you let go, like the real trigger)
+   - Left thumb: mini joystick for altitude (up/down) and sideways slide (left/right)
+   - **Reset drone** puts the drone back at the start
+6. If the controller keeps saying "Searching…", tap **Type sim IP** and type the IP shown on the simulator phone
+   under **Menu → Phone Controller**.
+
+## 5b. DJI RC Motion 3 over USB (not working with current firmware)
 
 1. Turn the motion controller on.
 2. Plug it into the phone with a **USB-C OTG** cable/adapter.
@@ -98,6 +117,8 @@ Top bar: USB · Scenario · Gap tier (Gaps) / Cars Slow-Fast (Car Chase) · Rate
 Reset Position · ● REC · Grid · VR · Bytes · Menu.
 
 **Recording:** ● REC saves the clean camera view (no OSD) as a 1280×720 MP4 to *Movies/FPV Motion Sim*.
+
+**Phone controller:** see section 5. It takes priority over USB and the touch sticks.
 
 **Wi-Fi co-op:** Menu → Wi-Fi Co-op. One phone hosts, the other joins (same Wi-Fi, or join the host's
 hotspot). You see each other's drone; the friend follows the host's scenario and timing.

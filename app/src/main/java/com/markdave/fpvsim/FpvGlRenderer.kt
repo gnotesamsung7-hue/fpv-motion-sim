@@ -267,14 +267,15 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         }
 
         physics.mode = rateMode
-        val usb = ControllerState.usbActive
-        val thr = if (usb) ControllerState.throttle else TouchInput.throttle
+        val phone = RemoteInput.active
+        val usb = !phone && ControllerState.usbActive
+        val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
         physics.step(
             dt, thr,
-            if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
-            if (usb) ControllerState.rollDeg else TouchInput.rollDeg,
-            if (usb) ControllerState.joyX else TouchInput.joyX,
-            if (usb) ControllerState.joyY else TouchInput.joyY,
+            if (phone) RemoteInput.pitchDeg else if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
+            if (phone) RemoteInput.rollDeg else if (usb) ControllerState.rollDeg else TouchInput.rollDeg,
+            if (phone) RemoteInput.joyX else if (usb) ControllerState.joyX else TouchInput.joyX,
+            if (phone) RemoteInput.joyY else if (usb) ControllerState.joyY else TouchInput.joyY,
             sc.colliders, sc.gaps, this, sc.floorY,
         )
         Telemetry.speedKmh = physics.speed * 3.6f

@@ -54,6 +54,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private lateinit var recBtn: Button
     private lateinit var scenarioSpinner: Spinner
     private var coop: CoopLink? = null
+    private var phoneLink: RemoteControllerLink? = null
     private var recording = false
     private var lastUsbActive = false
     private var pendingSoundEvent: SoundEvent? = null
@@ -190,6 +191,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         })
         val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER }
         buttons.addView(button("  FLY  ") { showTitle(false) }.apply { textSize = 18f })
+        buttons.addView(button("Phone Controller") { showPhoneControllerDialog() })
         buttons.addView(button("Wi-Fi Co-op") { showCoopDialog() })
         buttons.addView(button("Sound Studio") { showSoundStudio() })
         buttons.addView(button("Share App (QR)") { showShareDialog() })
@@ -231,6 +233,11 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     }
 
     private fun updateUsbButton() {
+        if (RemoteInput.active) {
+            usbBtn.text = "Phone ✓ ${RemoteInput.hz} Hz"
+            usbBtn.setTextColor(Color.rgb(120, 255, 150))
+            return
+        }
         val active = ControllerState.usbActive
         usbBtn.text = when {
             usb.isConnected && active -> "USB ✓ ${usb.packetsPerSecond} Hz"
@@ -274,6 +281,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private fun updateRateButton() { rateBtn.text = "Rate: ${renderer.rateMode.label}" }
 
     private fun calibrate() {
+        if (RemoteInput.active) { hud.message("Tap Zero / Level on the controller phone"); return }
         val p = usb.lastPacket
         if (usb.isConnected && p.isNotEmpty()) {
             byteMap.zeroFrom(p)
@@ -303,7 +311,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         override fun run() {
             updateUsbButton()
             val active = ControllerState.usbActive
-            hud.touchEnabled = !active
+            hud.touchEnabled = !active && !RemoteInput.active
             if (active != lastUsbActive) {
                 lastUsbActive = active
                 if (!active) { TouchInput.throttle = 0f }
@@ -348,6 +356,20 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                     type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "FPV Motion Sim by Mark Dave: $url")
                 }, "Share"))
             }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showPhoneControllerDialog() {
+        val ips = RemoteControllerLink.localIps().joinToString("  ")
+        dialog().setTitle("Phone Controller")
+            .setMessage(
+                "Fly with a second phone as the controller (no internet needed).\n\n" +
+                    "1. Put both phones on the same Wi-Fi, or connect one to the other's hotspot.\n" +
+                    "2. Open FPV Motion Sim on the second phone → Phone Controller → This phone is the controller.\n" +
+                    "3. Keep this phone on the simulator. It connects by itself.\n\n" +
+                    "If it doesn't find this phone, type this IP on the controller: $ips"
+            )
+            .setPositiveButton("This phone is the controller") { _, _ -> startActivity(Intent(this, ControllerActivity::class.java)) }
             .setNegativeButton("Close", null).show()
     }
 
@@ -489,9 +511,14 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         hideSystemUi()
         glView.onResume()
         usb.reconnectIfPermitted()
+        phoneLink = RemoteControllerLink(
+            onReset = { renderer.resetRequested = true },
+            onEvent = { msg -> ui.post { hud.message(msg); if (msg == "Phone controller connected") sound.play(SoundEvent.CONNECT) } },
+        ).also { it.start() }
     }
 
     override fun onPause() {
+        phoneLink?.stop(); phoneLink = null
         glView.queueEvent { renderer.stopRecordingNow() }
         glView.onPause()
         sound.stopRecording()

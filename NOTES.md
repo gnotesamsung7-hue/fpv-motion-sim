@@ -31,6 +31,14 @@ Source of truth for decisions. Update on every change.
 - `SoundStudio` – mic recordings per event (m4a in app storage), synthesized default tones.
 - `HudOverlayView` – OSD, framing guides, proximity warning, flashes, touch sticks.
 
+## Phone controller (v1.1.0)
+- RC Motion 3 tested over USB OTG on 1 Dec 2026: 13-byte reports at ~5 Hz, constant `00…00 7E 37` whatever the
+  controls do; Windows joy.cpl shows no game controller. Not tested: linked to goggles/drone.
+- Replacement: `ControllerActivity` (portrait) on a 2nd phone. Gravity sensor → pitch/roll relative to Zero;
+  thumb trigger (spring-back) + mini joystick. UDP port 47801: sim broadcasts beacon `FPS1` 1/s, controller sends
+  26-byte `FPC1` packets at ~60 Hz (trigger, pitch°, roll°, joyX, joyY, reset counter).
+- Input priority in the renderer: phone controller > USB > touch sticks.
+
 ## Assumptions / open points
 - The RC Motion 3 USB report layout is unknown (DJI doesn't publish it). Default offsets are guesses: trigger 8,
   pitch 2–3, roll 4–5, joyX 10, joyY 11, IMU scale 90°/32767. Tune with the Bytes panel and record the real values here.
@@ -45,5 +53,6 @@ Source of truth for decisions. Update on every change.
 - QR card renders in headless Chrome; its QR decodes to the latest-release URL.
 
 ## Not tested yet
+- Phone controller on real phones (Wi-Fi latency, sensor feel, hotspot discovery).
 - The Gradle/APK build itself (first Actions run), real phone, USB OTG with the controller, GL shaders on a GPU,
   MP4 recording, two-phone co-op, mic recording, in-app ZXing QR.
