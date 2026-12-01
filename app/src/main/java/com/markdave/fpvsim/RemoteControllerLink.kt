@@ -120,7 +120,7 @@ class RemoteControllerLink(
             if (p.length < PAD_PACKET_SIZE) continue
             val bb = ByteBuffer.wrap(buf, 0, p.length)
             if (bb.int != MAGIC_PAD || bb.get().toInt() != 3) continue
-            RemoteInput.throttle = bb.float.coerceIn(0f, 1f)
+            RemoteInput.throttle = bb.float.coerceIn(-1f, 1f)   // negative = backward (Vol-)
             RemoteInput.pitchDeg = bb.float
             RemoteInput.rollDeg = bb.float
             RemoteInput.joyX = bb.float.coerceIn(-1f, 1f)

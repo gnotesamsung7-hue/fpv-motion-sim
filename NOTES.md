@@ -38,6 +38,9 @@ Source of truth for decisions. Update on every change.
   thumb trigger (spring-back) + mini joystick. UDP port 47801: sim broadcasts beacon `FPS1` 1/s, controller sends
   26-byte `FPC1` packets at ~60 Hz (trigger, pitch°, roll°, joyX, joyY, reset counter).
 - Input priority in the renderer: phone controller > USB > touch sticks.
+- v1.2.0: pistol grip (right hand, upright, screen facing right). pitch = atan2(gx, gy), roll = -atan2(gz, gy), relative to a
+  Zero saved in prefs ("pad"). Volume+/- held = throttle +1/-1 (backward allowed, sim clamps -1..1); else trigger bar.
+  Layout: joystick at the top under the thumb, trigger bar below, buttons + status at the bottom.
 
 ## Assumptions / open points
 - The RC Motion 3 USB report layout is unknown (DJI doesn't publish it). Default offsets are guesses: trigger 8,

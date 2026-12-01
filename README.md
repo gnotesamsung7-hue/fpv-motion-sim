@@ -56,11 +56,13 @@ so a second phone stands in for it.
 3. On the phone you'll **hold**: open the app → **Phone Controller** → **This phone is the controller**.
 4. On the phone you'll **watch**: open the app and tap **FLY**. Within a few seconds the top-left button turns
    green: `Phone ✓ 60 Hz`.
-5. Hold the controller phone like the Motion 3: screen up, top pointing forward. Hold it level and tap **Zero / Level**.
+5. Hold the controller phone like the Motion 3 grip: **right hand, phone upright, screen facing right, back in your palm**.
+   Hold it at your normal resting angle (e.g. 10° tilted) and tap **Zero / Level**. The app remembers it.
    - Tilt your wrist forward = dive, back = climb
-   - Roll your wrist = bank and turn
-   - Right thumb: slide up on the **TRIGGER** bar for thrust (springs back when you let go, like the real trigger)
-   - Left thumb: mini joystick for altitude (up/down) and sideways slide (left/right)
+   - Tip the top of the phone right / left = bank and turn
+   - **Volume +** held = full forward thrust · **Volume −** held = full backward · let go = stop
+   - Thumb on the screen: mini joystick at the top for altitude (up/down) and sideways slide (left/right)
+   - The **TRIGGER** bar below the joystick also works (slide up, springs back)
    - **Reset drone** puts the drone back at the start
 6. If the controller keeps saying "Searching…", tap **Type sim IP** and type the IP shown on the simulator phone
    under **Menu → Phone Controller**.
