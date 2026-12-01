@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DJI (vendor 0x2CA3). Any product ID, so PID variations still open the app. -->
+    <usb-device vendor-id="11427" />
+</resources>

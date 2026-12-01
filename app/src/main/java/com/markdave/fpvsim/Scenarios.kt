@@ -1,0 +1,943 @@
+package com.markdave.fpvsim
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+const val PIf = 3.1415927f
+
+enum class Scenario(val label: String) {
+    GAPS("Gaps"), CAR_CHASE("Car Chase"), WEDDING("Wedding"), REAL_ESTATE("Real Estate"),
+    CONCERT("Concert"), SKATEPARK("Skatepark"), RESORT("Resort"), ARENA("Arena"),
+}
+
+enum class GapTier(val label: String, val clearance: Float) {
+    WIDE("Wide", 1.6f), MEDIUM("Med", 1.0f), TIGHT("Tight", 0.6f),
+}
+
+/** Placement of an animated object; the renderer turns it into a model matrix. */
+class Pose {
+    var x = 0f; var y = 0f; var z = 0f
+    var yaw = 0f       // degrees, same rotation as LowPolyMeshBuilder.at()
+    var tilt = 0f      // degrees around local X, applied after yaw
+    var sx = 1f; var sy = 1f; var sz = 1f
+    var visible = true
+}
+
+class DynamicObject(
+    val mesh: FloatArray,
+    val glow: Boolean,
+    val collider: Aabb?,
+    val animate: (t: Float, pose: Pose, collider: Aabb?) -> Unit,
+) {
+    val pose = Pose()
+    fun update(t: Float) = animate(t, pose, collider)
+}
+
+class SceneEnv(
+    val skyTop: Int, val skyHorizon: Int, val fog: Int, val fogDensity: Float,
+    val sunDir: FloatArray, val sun: Int, val ambient: Int,
+)
+
+class SceneData(
+    val scenario: Scenario,
+    val solid: FloatArray,
+    val glow: FloatArray,
+    val colliders: List<Aabb>,      // static + dynamic (dynamic boxes are updated in place)
+    val gaps: List<GapZone>,
+    val dynamics: List<DynamicObject>,
+    val spawn: FloatArray,          // x, y, z, yaw(rad)
+    val env: SceneEnv,
+    val floorY: Float,
+)
+
+private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
+private val GOLDEN = SceneEnv(0x5D6FA8, 0xFFB476, 0xF2B07C, 0.0022f, floatArrayOf(-0.75f, 0.22f, -0.6f), 0xFFC488, 0x80687A)
+private val NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0120f, floatArrayOf(0.3f, 0.7f, 0.3f), 0x5866A0, 0x2E3050)
+private val NEON = SceneEnv(0x010208, 0x0B1235, 0x060A1C, 0.0100f, floatArrayOf(0.2f, 0.9f, 0.4f), 0x4A5A90, 0x262A48)
+
+/** Builds geometry + colliders + gaps together so they always match. */
+private class Kit {
+    val m = LowPolyMeshBuilder()
+    val g = LowPolyMeshBuilder()
+    val colliders = ArrayList<Aabb>()
+    val gaps = ArrayList<GapZone>()
+    val dyn = ArrayList<DynamicObject>()
+    var floorY = 0f
+
+    fun col(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
+        colliders.add(Aabb(min(x0, x1), min(y0, y1), min(z0, z1), max(x0, x1), max(y0, y1), max(z0, z1)))
+    }
+
+    fun solid(cx: Float, y: Float, cz: Float, sx: Float, sy: Float, sz: Float, color: Int, emit: Float = 0f) {
+        m.box(cx, y, cz, sx, sy, sz, color, emit)
+        colliders.add(Aabb.of(cx, y, cz, sx, sy, sz))
+    }
+
+    fun solidMM(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, color: Int, emit: Float = 0f) {
+        m.boxMinMax(min(x0, x1), min(y0, y1), min(z0, z1), max(x0, x1), max(y0, y1), max(z0, z1), color, emit)
+        col(x0, y0, z0, x1, y1, z1)
+    }
+
+    fun gap(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, label: String, axis: Int): GapZone {
+        val zone = GapZone(Aabb(min(x0, x1), min(y0, y1), min(z0, z1), max(x0, x1), max(y0, y1), max(z0, z1)), label, axis)
+        gaps.add(zone)
+        return zone
+    }
+
+    fun pillar(x: Float, z: Float, r: Float, h: Float, color: Int, sides: Int = 8, y: Float = 0f) {
+        m.prism(x, y, z, r, h, sides, color)
+        colliders.add(Aabb.of(x, y, z, r * 1.8f, h, r * 1.8f))
+    }
+
+    fun tree(x: Float, z: Float, h: Float, leaf: Int = 0x3E8E41) {
+        m.tree(x, z, h, leaf)
+        colliders.add(Aabb.of(x, 0f, z, 0.4f, h * 0.35f, 0.4f))
+        colliders.add(Aabb.of(x, h * 0.3f, z, h * 0.4f, h * 0.62f, h * 0.4f))
+    }
+
+    fun palm(x: Float, z: Float, h: Float, lean: Float) {
+        m.palm(x, z, h, lean)
+        colliders.add(Aabb.of(x + lean * 0.5f, 0f, z, 0.4f + abs(lean), h, 0.4f))
+        colliders.add(Aabb.of(x + lean, h - 0.9f, z, 3.2f, 1.0f, 3.2f))
+    }
+
+    fun dynamic(glow: Boolean = false, collider: Boolean = false, build: LowPolyMeshBuilder.() -> Unit,
+                animate: (Float, Pose, Aabb?) -> Unit) {
+        val b = LowPolyMeshBuilder()
+        b.build()
+        dyn.add(DynamicObject(b.toArray(), glow, if (collider) Aabb(0f, -99f, 0f, 0f, -98f, 0f) else null, animate))
+    }
+
+    /** Wall along X at depth z. Openings: [from, to, bottom, top]. */
+    fun wallX(z: Float, x0: Float, x1: Float, y0: Float, y1: Float, openings: List<FloatArray>, color: Int, t: Float = 0.2f) {
+        var cur = x0
+        for (o in openings.sortedBy { it[0] }) {
+            if (o[0] > cur) solidMM(cur, y0, z - t / 2, o[0], y1, z + t / 2, color)
+            if (o[2] > y0) solidMM(o[0], y0, z - t / 2, o[1], o[2], z + t / 2, color)
+            if (o[3] < y1) solidMM(o[0], o[3], z - t / 2, o[1], y1, z + t / 2, color)
+            cur = o[1]
+        }
+        if (cur < x1) solidMM(cur, y0, z - t / 2, x1, y1, z + t / 2, color)
+    }
+
+    /** Wall along Z at x. Openings: [from, to, bottom, top] in z. */
+    fun wallZ(x: Float, z0: Float, z1: Float, y0: Float, y1: Float, openings: List<FloatArray>, color: Int, t: Float = 0.2f) {
+        var cur = z0
+        for (o in openings.sortedBy { it[0] }) {
+            if (o[0] > cur) solidMM(x - t / 2, y0, cur, x + t / 2, y1, o[0], color)
+            if (o[2] > y0) solidMM(x - t / 2, y0, o[0], x + t / 2, o[2], o[1], color)
+            if (o[3] < y1) solidMM(x - t / 2, o[3], o[0], x + t / 2, y1, o[1], color)
+            cur = o[1]
+        }
+        if (cur < z1) solidMM(x - t / 2, y0, cur, x + t / 2, y1, z1, color)
+    }
+
+    /** Semicircular arch in the XY plane at depth cz, standing on baseY. */
+    fun arch(cx: Float, cz: Float, baseY: Float, radius: Float, band: Float, depth: Float, color: Int, segs: Int = 10, emit: Float = 0f) {
+        val zf = cz + depth / 2; val zb = cz - depth / 2
+        for (i in 0 until segs) {
+            val a0 = PIf * i / segs; val a1 = PIf * (i + 1) / segs
+            val ix0 = cx + cos(a0) * radius; val iy0 = baseY + sin(a0) * radius
+            val ix1 = cx + cos(a1) * radius; val iy1 = baseY + sin(a1) * radius
+            val ox0 = cx + cos(a0) * (radius + band); val oy0 = baseY + sin(a0) * (radius + band)
+            val ox1 = cx + cos(a1) * (radius + band); val oy1 = baseY + sin(a1) * (radius + band)
+            m.quad(ix0, iy0, zf, ox0, oy0, zf, ox1, oy1, zf, ix1, iy1, zf, color, emit)
+            m.quad(ix0, iy0, zb, ix1, iy1, zb, ox1, oy1, zb, ox0, oy0, zb, color, emit)
+            m.quad(ox0, oy0, zf, ox0, oy0, zb, ox1, oy1, zb, ox1, oy1, zf, color, emit)
+            m.quad(ix0, iy0, zf, ix1, iy1, zf, ix1, iy1, zb, ix0, iy0, zb, color, emit)
+            val mid = (a0 + a1) / 2
+            val mx = cx + cos(mid) * (radius + band / 2); val my = baseY + sin(mid) * (radius + band / 2)
+            val s = max(band, radius * PIf / segs * 0.9f)
+            col(mx - s / 2, my - s / 2, zb, mx + s / 2, my + s / 2, zf)
+        }
+    }
+
+    /** Cluster of people inside a circle, with one collider for the group. */
+    fun crowd(cx: Float, cz: Float, r: Float, n: Int, seed: Int, faceYaw: Float, phones: Boolean = false) {
+        val rnd = java.util.Random(seed.toLong())
+        val shirts = intArrayOf(0xE84A5F, 0x2A9D8F, 0xF4A261, 0x264653, 0xE9C46A, 0x8E7DBE, 0xF1FAEE, 0x457B9D)
+        repeat(n) {
+            val a = rnd.nextFloat() * 2 * PIf; val d = sqrt(rnd.nextFloat()) * r
+            val x = cx + cos(a) * d; val z = cz + sin(a) * d
+            m.person(x, z, faceYaw + (rnd.nextFloat() - 0.5f) * 40f, shirts[rnd.nextInt(shirts.size)])
+            if (phones && rnd.nextFloat() < 0.25f) m.box(x, 1.95f, z, 0.07f, 0.12f, 0.03f, 0xD8F0FF, emit = 1f)
+        }
+        col(cx - r - 0.3f, 0f, cz - r - 0.3f, cx + r + 0.3f, 1.8f, cz + r + 0.3f)
+    }
+
+    /** Grass ring of hills and peaks far around the playable area (visual only). */
+    fun scenery(radius: Float, seed: Int, peaks: Int, rock: Int = 0x6E6A62, green: Int = 0x557F45, snow: Boolean = false) {
+        val rnd = java.util.Random(seed.toLong())
+        for (i in 0 until peaks) {
+            val a = 2 * PIf * i / peaks + rnd.nextFloat() * 0.2f
+            val r = radius + rnd.nextFloat() * radius * 0.25f
+            val h = radius * (0.15f + rnd.nextFloat() * 0.25f)
+            val x = cos(a) * r; val z = sin(a) * r
+            val base = h * (0.9f + rnd.nextFloat() * 0.5f)
+            m.prism(x, 0f, z, base, h, 7, if (i % 2 == 0) rock else green, topRadius = 0f)
+            if (snow) m.prism(x, h * 0.72f, z, base * 0.28f, h * 0.29f, 7, 0xF4F7FA, topRadius = 0f)
+        }
+    }
+
+    fun finish(s: Scenario, spawn: FloatArray, env: SceneEnv): SceneData {
+        val all = ArrayList<Aabb>(colliders)
+        dyn.forEach { d -> d.collider?.let { all.add(it) } }
+        return SceneData(s, m.toArray(), g.toArray(), all, gaps, dyn, spawn, env, floorY)
+    }
+}
+
+/** Closed Catmull-Rom spline on the XZ plane, resampled to equal spacing. */
+class RoadSpline(ctrl: List<FloatArray>, val samples: Int = 800) {
+    val xs = FloatArray(samples); val zs = FloatArray(samples)
+    val length: Float
+
+    init {
+        val dense = 6000
+        val dx = FloatArray(dense + 1); val dz = FloatArray(dense + 1); val acc = FloatArray(dense + 1)
+        val n = ctrl.size
+        for (i in 0..dense) {
+            val u = i.toFloat() / dense * n
+            val seg = u.toInt() % n; val t = u - u.toInt()
+            val p0 = ctrl[(seg - 1 + n) % n]; val p1 = ctrl[seg]; val p2 = ctrl[(seg + 1) % n]; val p3 = ctrl[(seg + 2) % n]
+            dx[i] = cr(p0[0], p1[0], p2[0], p3[0], t); dz[i] = cr(p0[1], p1[1], p2[1], p3[1], t)
+            if (i > 0) acc[i] = acc[i - 1] + sqrt((dx[i] - dx[i - 1]).let { it * it } + (dz[i] - dz[i - 1]).let { it * it })
+        }
+        length = acc[dense]
+        var j = 0
+        for (s in 0 until samples) {
+            val target = length * s / samples
+            while (j < dense - 1 && acc[j + 1] < target) j++
+            val f = ((target - acc[j]) / max(acc[j + 1] - acc[j], 1e-4f)).coerceIn(0f, 1f)
+            xs[s] = dx[j] + (dx[j + 1] - dx[j]) * f; zs[s] = dz[j] + (dz[j + 1] - dz[j]) * f
+        }
+    }
+
+    private fun cr(a: Float, b: Float, c: Float, d: Float, t: Float): Float {
+        val t2 = t * t; val t3 = t2 * t
+        return 0.5f * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3)
+    }
+
+    /** out = x, z, tangentX, tangentZ at distance d along the loop. */
+    fun at(d: Float, out: FloatArray) {
+        val step = length / samples
+        var u = (d % length); if (u < 0) u += length
+        val f = u / step; val i = f.toInt() % samples; val i2 = (i + 1) % samples; val fr = f - f.toInt()
+        out[0] = xs[i] + (xs[i2] - xs[i]) * fr
+        out[1] = zs[i] + (zs[i2] - zs[i]) * fr
+        var tx = xs[i2] - xs[i]; var tz = zs[i2] - zs[i]
+        val l = max(sqrt(tx * tx + tz * tz), 1e-5f); tx /= l; tz /= l
+        out[2] = tx; out[3] = tz
+    }
+}
+
+object Scenarios {
+    @Volatile var carsFast = false
+
+    fun build(s: Scenario, tier: GapTier): SceneData = when (s) {
+        Scenario.GAPS -> gapCourse(tier)
+        Scenario.CAR_CHASE -> carChase()
+        Scenario.WEDDING -> wedding()
+        Scenario.REAL_ESTATE -> realEstate()
+        Scenario.CONCERT -> concert()
+        Scenario.SKATEPARK -> skatepark()
+        Scenario.RESORT -> resort()
+        Scenario.ARENA -> arena()
+    }
+
+    // ------------------------------------------------------------------ Gap practice course
+    private fun gapCourse(tier: GapTier): SceneData {
+        val k = Kit(); val m = k.m; val c = tier.clearance
+        m.ground(-200f, -260f, 200f, 80f, 0f, 0x6FA055)
+        m.ground(-6f, -132f, 6f, 12f, 0.01f, 0x8C8C86)
+        k.scenery(260f, 11, 14)
+
+        // Start banner (fly under it)
+        k.solid(-5f, 0f, 2f, 0.3f, 4.2f, 0.3f, 0xEEEEEE); k.solid(5f, 0f, 2f, 0.3f, 4.2f, 0.3f, 0xEEEEEE)
+        k.solidMM(-5f, 3.6f, 1.95f, 5f, 4.2f, 2.05f, 0x2DE2FF, emit = 1f)
+        k.gap(-4.8f, 0f, 1.6f, 4.8f, 3.6f, 2.4f, "Start", 2)
+
+        // 1. Vertical wall slits
+        val slitX = floatArrayOf(0f, 1.6f, -1.6f)
+        for (i in slitX.indices) {
+            val wz = -12f - i * 8f; val sx = slitX[i]
+            k.wallX(wz, -5f, 5f, 0f, 5f, listOf(floatArrayOf(sx - c / 2, sx + c / 2, 0.4f, 3.0f)),
+                if (i % 2 == 0) 0xC9B79C else 0xB5A48A, t = 0.35f)
+            m.box(sx, 3.0f, wz, c + 0.3f, 0.12f, 0.4f, 0x2DE2FF, emit = 1f)
+            k.gap(sx - c / 2, 0.4f, wz - 0.45f, sx + c / 2, 3.0f, wz + 0.45f, "Wall slit ${i + 1}", 2)
+        }
+
+        // 2. Under-table and bar gaps
+        val tY = max(c, 0.5f); val tz = -38f
+        k.solid(0f, tY, tz, 2.6f, 0.08f, 1.4f, 0x8B5A2B)
+        for (sx in floatArrayOf(-1.2f, 1.2f)) for (sz in floatArrayOf(-0.6f, 0.6f)) k.solid(sx, 0f, tz + sz, 0.08f, tY, 0.08f, 0x5C3A1A)
+        k.gap(-1.15f, 0f, tz - 0.75f, 1.15f, tY, tz + 0.75f, "Under table", 2)
+        val bz = -46f; val low = 0.7f
+        k.solidMM(-3f, 0.4f, bz - 0.1f, 3f, low, bz + 0.1f, 0xD04040)
+        k.solidMM(-3f, low + c, bz - 0.1f, 3f, low + c + 0.3f, bz + 0.1f, 0xD04040)
+        k.solid(-3.1f, 0f, bz, 0.2f, 3f, 0.2f, 0x444444); k.solid(3.1f, 0f, bz, 0.2f, 3f, 0.2f, 0x444444)
+        k.gap(-3f, low, bz - 0.45f, 3f, low + c, bz + 0.45f, "Bar gap", 2)
+
+        // 3. Warehouse shelf tunnel
+        val w = c + 0.5f; val roof = c + 1.0f; val z0 = -54f; val z1 = -66f
+        for (side in floatArrayOf(-1f, 1f)) {
+            val xIn = side * w / 2; val xOut = side * (w / 2 + 1.2f)
+            k.col(xIn, 0f, z1, xOut, 3.6f, z0)
+            var z = z0
+            while (z >= z1) { m.box((xIn + xOut) / 2, 0f, z, 1.2f, 3.6f, 0.1f, 0xE07B20); z -= 2f } // uprights
+            for (lvl in 0..3) {
+                val y = lvl * 1.15f
+                m.boxMinMax(min(xIn, xOut), y, z1, max(xIn, xOut), y + 0.08f, z0, 0x2F5D8A)
+                var zz = z0 - 0.6f
+                while (zz > z1 + 0.4f) {
+                    if (lvl < 3) m.box((xIn + xOut) / 2, y + 0.08f, zz, 1.0f, 0.7f, 0.9f, if ((zz * 3).toInt() % 2 == 0) 0xC8A06A else 0xB08850)
+                    zz -= 1.3f
+                }
+            }
+        }
+        k.solidMM(-w / 2 - 1.2f, roof, z1, w / 2 + 1.2f, roof + 0.2f, z0, 0xE0A030)
+        k.gap(-w / 2, 0f, z1, w / 2, roof, z0, "Shelf tunnel", 2)
+
+        // 4. S-curve tree canyon
+        val hw = c * 1.1f + 0.35f
+        fun cxAt(z: Float) = 3.5f * sin((-74f - z) / 30f * 2f * PIf)
+        var z = -74f
+        while (z > -104f) {
+            val cx = cxAt(z)
+            k.tree(cx - hw - 0.35f, z, 6.5f, 0x2F7A3A); k.tree(cx + hw + 0.35f, z, 6.5f, 0x3E8E41)
+            z -= 1.4f
+        }
+        for (gz in floatArrayOf(-80f, -89f, -98f)) {
+            val cx = cxAt(gz)
+            k.gap(cx - hw, 0f, gz - 0.3f, cx + hw, 1.9f, gz + 0.3f, "Tree canyon", 2)
+        }
+
+        // 5. Moving sliding gates
+        for (i in 0..1) {
+            val gz = -112f - i * 8f; val half = 2.2f; val phase = i * 1.7f
+            k.solid(-half - 0.15f, 0f, gz, 0.3f, 3f, 0.3f, 0x555555)
+            k.solid(half + 0.15f, 0f, gz, 0.3f, 3f, 0.3f, 0x555555)
+            k.solid(0f, 2.6f, gz, 2 * half + 0.6f, 0.4f, 0.3f, 0x555555)
+            val zone = k.gap(-c / 2, 0f, gz - 0.35f, c / 2, 2.6f, gz + 0.35f, "Sliding gate ${i + 1}", 2)
+            fun gapCenter(t: Float) = (half - c / 2 - 0.1f) * sin(t * 0.7f + phase)
+            k.dynamic(collider = true, build = { box(0f, 0f, 0f, 1f, 2.6f, 0.12f, 0xE6B422) }) { t, p, col ->
+                val gx = gapCenter(t); val left = -half; val right = gx - c / 2
+                p.x = (left + right) / 2; p.z = gz; p.sx = max(right - left, 0.01f)
+                col!!.set(left, 0f, gz - 0.06f, right, 2.6f, gz + 0.06f)
+                zone.box.minX = gx - c / 2; zone.box.maxX = gx + c / 2
+            }
+            k.dynamic(collider = true, build = { box(0f, 0f, 0f, 1f, 2.6f, 0.12f, 0xE6B422) }) { t, p, col ->
+                val gx = gapCenter(t); val left = gx + c / 2; val right = half
+                p.x = (left + right) / 2; p.z = gz; p.sx = max(right - left, 0.01f)
+                col!!.set(left, 0f, gz - 0.06f, right, 2.6f, gz + 0.06f)
+            }
+        }
+        // Finish arch
+        k.arch(0f, -128f, 0f, 3f, 0.4f, 0.5f, 0x2DE2FF, emit = 1f)
+        k.gap(-2.6f, 0f, -128.4f, 2.6f, 2.8f, -127.6f, "Finish", 2)
+        for (i in 0 until 12) k.tree(-12f + (i % 2) * 24f, -10f - i * 10f, 7f)
+        return k.finish(Scenario.GAPS, floatArrayOf(0f, 1.4f, 7f, 0f), DAY)
+    }
+
+    // ------------------------------------------------------------------ Car chase
+    private fun carChase(): SceneData {
+        val k = Kit(); val m = k.m
+        val wig = floatArrayOf(0f, 40f, -30f, 50f, 10f, -40f, 30f, -20f, 45f, -10f, 20f, -35f)
+        val ctrl = (0 until 12).map { i ->
+            val a = 2 * PIf * i / 12; val r = 160f + wig[i]
+            floatArrayOf(cos(a) * r, sin(a) * r)
+        }
+        val road = RoadSpline(ctrl)
+        val n = road.samples
+        m.ground(-420f, -420f, 420f, 420f, 0f, 0x6E9A4E)
+        m.ground(235f, -420f, 420f, 420f, 0.02f, 0x2F7FA8, emit = 0.1f) // sea on the east side
+        k.scenery(330f, 21, 16, snow = true)
+
+        val p = FloatArray(4); val q = FloatArray(4)
+        val step = road.length / n
+        // Truck stops: find samples where the road runs along an axis, so trucks align with their boxes.
+        val truckSpots = ArrayList<Int>()
+        for (target in intArrayOf(n / 8, n * 3 / 8, n * 5 / 8, n * 7 / 8)) {
+            var best = target
+            for (o in 0 until n / 8) {
+                road.at((target + o) * step, p)
+                if (abs(p[2]) > 0.985f || abs(p[3]) > 0.985f) { best = target + o; break }
+            }
+            truckSpots.add(best % n)
+        }
+        fun nearTruck(i: Int) = truckSpots.any { val d = abs(i - it); min(d, n - d) < 14 }
+
+        for (i in 0 until n) {
+            road.at(i * step, p); road.at((i + 1) * step, q)
+            val nx = -p[3]; val nz = p[2]; val nx2 = -q[3]; val nz2 = q[2]
+            m.quad(p[0] - nx * 4.5f, 0.03f, p[1] - nz * 4.5f, p[0] + nx * 4.5f, 0.03f, p[1] + nz * 4.5f,
+                q[0] + nx2 * 4.5f, 0.03f, q[1] + nz2 * 4.5f, q[0] - nx2 * 4.5f, 0.03f, q[1] - nz2 * 4.5f,
+                if (i % 2 == 0) 0x3A3D42 else 0x36393E)
+            if (i % 4 < 2) m.quad(p[0] - nx * 0.08f, 0.04f, p[1] - nz * 0.08f, p[0] + nx * 0.08f, 0.04f, p[1] + nz * 0.08f,
+                q[0] + nx2 * 0.08f, 0.04f, q[1] + nz2 * 0.08f, q[0] - nx2 * 0.08f, 0.04f, q[1] - nz2 * 0.08f, 0xF2D14B, emit = 0.3f)
+            if (!nearTruck(i)) for (side in floatArrayOf(-5.3f, 5.3f)) {
+                val ax = p[0] + nx * side; val az = p[1] + nz * side; val bx = q[0] + nx2 * side; val bz = q[1] + nz2 * side
+                m.quad(ax, 0.5f, az, bx, 0.5f, bz, bx, 0.78f, bz, ax, 0.78f, az, 0xB8BEC4)
+                if (i % 6 == 0) k.solid(ax, 0f, az, 0.15f, 0.8f, 0.15f, 0x7A7F85)
+            }
+            if (i % 9 == 0) {
+                val side = if ((i / 9) % 2 == 0) 14f else -14f
+                k.tree(p[0] + nx * side, p[1] + nz * side, 6f + (i % 5))
+            }
+        }
+
+        // Low bridge arches over the road
+        for ((bi, f) in floatArrayOf(0.15f, 0.45f, 0.75f).withIndex()) {
+            road.at(n * f * step, p)
+            val nx = -p[3]; val nz = p[2]
+            for (side in floatArrayOf(-6.2f, 6.2f)) k.solid(p[0] + nx * side, 0f, p[1] + nz * side, 1.4f, 5.6f, 1.4f, 0x9C8F7A)
+            val yawDeg = Math.toDegrees(atan2(-nz, nx).toDouble()).toFloat()
+            m.at(p[0], 4.6f, p[1], yawDeg) { m.box(0f, 0f, 0f, 14f, 1f, 2f, 0xA89A82); m.box(0f, 1f, 0f, 14f, 0.2f, 2.2f, 0x7E705C) }
+            val ex = abs(nx) * 7f + abs(nz) * 1f; val ez = abs(nz) * 7f + abs(nx) * 1f
+            k.col(p[0] - ex, 4.6f, p[1] - ez, p[0] + ex, 5.8f, p[1] + ez)
+            val axis = if (abs(p[2]) > abs(p[3])) 0 else 2
+            val gx = if (axis == 0) 1.2f else 4.5f; val gz = if (axis == 0) 4.5f else 1.2f
+            k.gap(p[0] - gx, 0f, p[1] - gz, p[0] + gx, 4.5f, p[1] + gz, "Bridge ${bi + 1}", axis)
+        }
+
+        // Parked trucks with threading gaps between them
+        for ((ti, idx) in truckSpots.withIndex()) {
+            road.at(idx * step, p)
+            val alongX = abs(p[2]) > abs(p[3])
+            val dx = if (alongX) Math.signum(p[2]) else 0f; val dz = if (alongX) 0f else Math.signum(p[3])
+            val nx = -dz; val nz = dx
+            val yaw = Math.toDegrees(atan2(-dx, -dz).toDouble()).toFloat()
+            for (j in -1..1) {
+                val off = j * 9.5f
+                val cx = p[0] + dx * off + nx * 7.6f; val cz = p[1] + dz * off + nz * 7.6f
+                m.at(cx, 0f, cz, yaw) { m.truck(intArrayOf(0xD9D9D9, 0x2E6FD0, 0xE0A020)[(ti + j + 3) % 3]) }
+                if (alongX) k.col(cx - 3.6f, 0f, cz - 1.25f, cx + 3.6f, 3.2f, cz + 1.25f)
+                else k.col(cx - 1.25f, 0f, cz - 3.6f, cx + 1.25f, 3.2f, cz + 3.6f)
+                if (j < 1) {
+                    val gx = p[0] + dx * (off + 4.75f) + nx * 7.6f; val gz = p[1] + dz * (off + 4.75f) + nz * 7.6f
+                    if (alongX) k.gap(gx - 1.1f, 0f, gz - 1.2f, gx + 1.1f, 3.2f, gz + 1.2f, "Truck gap", 2)
+                    else k.gap(gx - 1.2f, 0f, gz - 1.1f, gx + 1.2f, 3.2f, gz + 1.1f, "Truck gap", 0)
+                }
+            }
+        }
+
+        // Two drift/sports cars on the spline
+        val colors = intArrayOf(0xE8322E, 0x2E7BE8)
+        for (i in 0..1) {
+            var dist = 45f + i * 22f
+            var lastT = -1f
+            val tmp = FloatArray(4)
+            k.dynamic(collider = true, build = { car(colors[i]) }) { t, pose, col ->
+                val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                lastT = t
+                dist += dt * (if (carsFast) 24f else 13f) * (1f + 0.06f * i)
+                road.at(dist, tmp)
+                val lane = if (i == 0) -2f else 2f
+                val drift = 0.8f * sin(t * 0.9f + i * 2f)
+                pose.x = tmp[0] - tmp[3] * (lane + drift); pose.z = tmp[1] + tmp[2] * (lane + drift)
+                pose.yaw = Math.toDegrees(atan2(-tmp[2], -tmp[3]).toDouble()).toFloat() + drift * 6f
+                col!!.set(pose.x - 1.6f, 0f, pose.z - 1.6f, pose.x + 1.6f, 1.25f, pose.z + 1.6f)
+            }
+        }
+        road.at(15f, p)
+        return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), DAY)
+    }
+
+    // ------------------------------------------------------------------ Outdoor wedding (cliffside garden)
+    private fun wedding(): SceneData {
+        val k = Kit(); val m = k.m
+        k.floorY = -25f
+        m.ground(-90f, -70f, 90f, 70f, 0f, 0x7DBB5A)
+        k.col(-90f, -25f, -70f, 90f, 0f, 70f)                       // the cliff-top lawn as a solid slab
+        m.quad(-90f, 0f, -70f, 90f, 0f, -70f, 90f, -25f, -70f, -90f, -25f, -70f, 0x8A7C68)   // cliff face
+        m.ground(-600f, -600f, 600f, -70f, -25f, 0x2F7FA8, emit = 0.1f)                       // sea
+        m.hills(-90f, 70f, 90f, 200f, 8, 10f, 0x6FA94E, 0x5E9A43, 3)
+
+        // Aisle, petals
+        m.ground(-0.9f, -31f, 0.9f, 12f, 0.015f, 0xB0182A)
+        for (i in 0 until 40) {
+            val zz = 11f - i * 1.05f
+            m.sphere(-1.05f, 0.05f, zz, 0.07f, if (i % 2 == 0) 0xF6C1D1 else 0xFFFFFF)
+            m.sphere(1.05f, 0.05f, zz + 0.5f, 0.07f, if (i % 2 == 0) 0xFFFFFF else 0xF6C1D1)
+        }
+        // Chairs + seated guests
+        val shirts = intArrayOf(0x3D5A80, 0xEE6C4D, 0x98C1D9, 0x293241, 0xE0FBFC, 0xB56576)
+        for (row in 0 until 10) {
+            val zz = 6f - row * 2f
+            for (side in floatArrayOf(-1f, 1f)) {
+                for (s in 0 until 5) {
+                    val x = side * (1.5f + s * 0.6f)
+                    m.chair(x, zz, 0f)
+                    if ((row * 7 + s * 3 + side.toInt()) % 3 != 0) m.person(x, zz - 0.05f, 0f, shirts[(row + s) % shirts.size], seated = true)
+                }
+                val xa = side * 1.25f; val xb = side * (1.25f + 5 * 0.6f)
+                k.col(xa, 0f, zz - 0.3f, xb, 1.45f, zz + 0.3f)
+            }
+        }
+        // Floral arch + couple
+        for (side in floatArrayOf(-1.75f, 1.75f)) k.solid(side, 0f, -32f, 0.25f, 2.2f, 0.25f, 0xFFFFFF)
+        k.arch(0f, -32f, 2.2f, 1.6f, 0.28f, 0.3f, 0xF7F2EA, segs = 10)
+        for (i in 0..14) {
+            val a = PIf * i / 14
+            m.sphere(cos(a) * 1.75f, 2.2f + sin(a) * 1.75f, -31.8f, 0.2f, if (i % 3 == 0) 0xF06A8C else if (i % 3 == 1) 0xFFFFFF else 0xF8C8DC)
+        }
+        k.gap(-1.5f, 0f, -32.4f, 1.5f, 3.6f, -31.6f, "Floral arch", 2)
+        m.bride(-0.45f, -29.5f, 180f); m.person(0.45f, -29.5f, 180f, 0x1B1B1B, 0x1B1B1B)
+        m.box(0.45f, 1.3f, -29.6f, 0.12f, 0.08f, 0.02f, 0xFFFFFF)
+        k.col(-0.9f, 0f, -30f, 0.9f, 1.8f, -29f)
+
+        // String lights between poles
+        val poles = floatArrayOf(10f, 0f, -10f, -20f)
+        for (pz in poles) for (side in floatArrayOf(-7f, 7f)) k.solid(side, 0f, pz, 0.15f, 4.6f, 0.15f, 0x5B4636)
+        for (pz in poles) for (i in 0..24) {
+            val f = i / 24f; val x = -7f + 14f * f; val y = 4.4f - 1.1f * sin(PIf * f)
+            m.box(x, y, pz, 0.09f, 0.11f, 0.09f, 0xFFE7A0, emit = 1f)
+        }
+        for (side in floatArrayOf(-7f, 7f)) for (j in 0 until 3) for (i in 0..12) {
+            val f = i / 12f; val zz = poles[j] - 10f * f; val y = 4.4f - 0.8f * sin(PIf * f)
+            m.box(side, y, zz, 0.09f, 0.11f, 0.09f, 0xFFE7A0, emit = 1f)
+        }
+        // Reception tables
+        for (tx in 0..2) for (tz in 0..2) {
+            val x = 16f + tx * 5f; val zz = -6f + tz * 5f
+            m.prism(x, 0f, zz, 0.95f, 0.75f, 8, 0xFFFFFF)
+            m.sphere(x, 0.95f, zz, 0.22f, 0xF06A8C)
+            m.box(x, 0.75f, zz, 0.06f, 0.4f, 0.06f, 0xFFF3C4, emit = 1f)
+            for (c in 0 until 6) {
+                val a = 2 * PIf * c / 6
+                m.chair(x + cos(a) * 1.3f, zz + sin(a) * 1.3f, 90f - Math.toDegrees(a.toDouble()).toFloat(), 0xD9C7A3)
+            }
+            k.col(x - 1.6f, 0f, zz - 1.6f, x + 1.6f, 1.0f, zz + 1.6f)
+        }
+        k.crowd(22f, 12f, 3f, 16, 7, 180f)
+        k.crowd(30f, -14f, 2.5f, 10, 9, 90f)
+        // Gazebo
+        val gx = -20f; val gz = -6f
+        for (i in 0 until 6) { val a = 2 * PIf * i / 6; k.pillar(gx + cos(a) * 3f, gz + sin(a) * 3f, 0.2f, 3f, 0xF4F1EA) }
+        m.prism(gx, 3f, gz, 3.6f, 1.6f, 6, 0xE9E2D3, topRadius = 0f)
+        m.prism(gx, 0f, gz, 3.3f, 0.2f, 6, 0xD8CDB8)
+        k.col(gx - 3.6f, 3f, gz - 3.6f, gx + 3.6f, 4.6f, gz + 3.6f)
+        // Hedges and trees framing the venue
+        for (i in 0 until 12) { k.solid(-11f, 0f, 12f - i * 3.6f, 1f, 1.2f, 3f, 0x2E6B34); k.solid(11f, 0f, 12f - i * 3.6f, 1f, 1.2f, 3f, 0x2E6B34) }
+        for (i in 0 until 8) { k.tree(-30f + i * 8.5f, 30f, 8f + i % 3); k.tree(-40f, -50f + i * 10f, 7f) }
+        return k.finish(Scenario.WEDDING, floatArrayOf(0f, 1.6f, 18f, 0f), DAY)
+    }
+
+    // ------------------------------------------------------------------ Luxury real estate one-take
+    private fun realEstate(): SceneData {
+        val k = Kit(); val m = k.m
+        k.floorY = -30f
+        val wall = 0xF2EEE6; val wall2 = 0xE4DED2; val floorC = 0xC9B59A; val dark = 0x2B2B2E
+        // Terrace platform and drop to the sea
+        m.ground(-16f, -20f, 16f, 22f, 0f, 0xD9D2C5)
+        m.ground(-60f, 22f, 60f, 70f, 0f, 0x6FA055)
+        k.col(-60f, -30f, -20f, 60f, 0f, 70f)
+        m.quad(-60f, 0f, -20f, 60f, 0f, -20f, 60f, -30f, -20f, -60f, -30f, -20f, 0x8F8576)
+        m.ground(-600f, -600f, 600f, -20f, -30f, 0x2F7FA8, emit = 0.1f)
+        m.ground(-3f, 6f, 3f, 22f, 0.01f, 0x9E9E9E)   // driveway
+
+        // Floors and ceilings
+        m.ground(-10f, -8f, 10f, 6f, 0.02f, floorC)
+        k.solidMM(-3f, 3.2f, 0f, 3f, 3.45f, 6f, wall2)              // foyer ceiling
+        // Upstairs slab with spiral-stair hole x -8..-5, z -5..-2
+        k.solidMM(-10f, 3.2f, -2f, 10f, 3.45f, 0f, wall2)
+        k.solidMM(-10f, 3.2f, -8f, 10f, 3.45f, -5f, wall2)
+        k.solidMM(-10f, 3.2f, -5f, -8f, 3.45f, -2f, wall2)
+        k.solidMM(-5f, 3.2f, -5f, 10f, 3.45f, -2f, wall2)
+        m.ground(-10f, -8f, 10f, 0f, 3.46f, 0xBFA888)
+        k.solidMM(-10.2f, 6.4f, -8.2f, 10.2f, 6.7f, 0.2f, 0xEDEAE4)  // roof
+        k.gap(-8f, 2.9f, -5f, -5f, 3.75f, -2f, "Stair hole", 1)
+
+        // Ground floor walls (openings: from, to, bottom, top)
+        k.wallX(6f, -3f, 3f, 0f, 3.2f, listOf(floatArrayOf(-0.6f, 0.6f, 0f, 2.3f)), wall)
+        k.gap(-0.6f, 0f, 5.6f, 0.6f, 2.3f, 6.4f, "Front door", 2)
+        k.wallZ(-3f, 0f, 6f, 0f, 3.2f, emptyList(), wall); k.wallZ(3f, 0f, 6f, 0f, 3.2f, emptyList(), wall)
+        k.wallX(0f, -10f, 10f, 0f, 3.2f, listOf(floatArrayOf(-1f, 1f, 0f, 2.4f)), wall)
+        k.gap(-1f, 0f, -0.4f, 1f, 2.4f, 0.4f, "Foyer doorway", 2)
+        k.wallZ(-10f, -8f, 0f, 0f, 3.2f, listOf(floatArrayOf(-6f, -3f, 1f, 2.4f)), wall)
+        k.wallZ(10f, -8f, 0f, 0f, 3.2f, emptyList(), wall)
+        k.wallZ(2f, -8f, 0f, 0f, 3.2f, listOf(floatArrayOf(-5f, -2f, 0f, 2.4f)), wall2)
+        k.gap(1.6f, 0f, -5f, 2.4f, 2.4f, -2f, "Kitchen doorway", 0)
+        k.wallX(-8f, -10f, 10f, 0f, 3.2f, listOf(floatArrayOf(-6f, 6f, 0f, 2.8f)), wall)
+        k.gap(-6f, 0f, -8.4f, 6f, 2.8f, -7.6f, "Terrace doors", 2)
+        // Upstairs walls
+        k.wallX(0f, -10f, 10f, 3.45f, 6.4f, listOf(floatArrayOf(-2f, 2f, 4.3f, 5.6f)), wall)
+        k.wallZ(-10f, -8f, 0f, 3.45f, 6.4f, emptyList(), wall); k.wallZ(10f, -8f, 0f, 3.45f, 6.4f, emptyList(), wall)
+        k.wallX(-8f, -10f, 10f, 3.45f, 6.4f, listOf(floatArrayOf(-4f, 4f, 3.45f, 6.0f)), wall)
+        k.gap(-4f, 3.45f, -8.4f, 4f, 6.0f, -7.6f, "Balcony door", 2)
+        // Balcony with glass rail
+        k.solidMM(-5f, 3.2f, -11f, 5f, 3.45f, -8f, wall2)
+        k.solidMM(-5f, 3.45f, -11.05f, 5f, 4.45f, -10.95f, 0x9FD7E6)
+        k.solidMM(-5.05f, 3.45f, -11f, -4.95f, 4.45f, -8f, 0x9FD7E6)
+        k.solidMM(4.95f, 3.45f, -11f, 5.05f, 4.45f, -8f, 0x9FD7E6)
+
+        // Spiral staircase around (-6.5, -3.5)
+        val scx = -6.5f; val scz = -3.5f
+        k.pillar(scx, scz, 0.12f, 3.45f, dark, 6)
+        for (i in 0 until 14) {
+            val a = i * 25f; val y = (i + 1) * 3.45f / 14f - 0.06f
+            m.at(scx, y, scz, a) { m.box(0.65f, 0f, 0f, 1.1f, 0.06f, 0.36f, 0x8A6A4A) }
+            val r = Math.toRadians(a.toDouble())
+            val ex = scx + (cos(r) * 1.2).toFloat(); val ez = scz - (sin(r) * 1.2).toFloat()
+            k.col(min(scx, ex) - 0.18f, y, min(scz, ez) - 0.18f, max(scx, ex) + 0.18f, y + 0.06f, max(scz, ez) + 0.18f)
+        }
+
+        // Living room
+        m.ground(-8f, -7f, -1f, -1.5f, 0.03f, 0xE8E0D0)
+        k.solidMM(-9.6f, 0f, -7f, -8.7f, 0.85f, -2.5f, 0x5B6B7A)   // sofa
+        k.solidMM(-8.7f, 0f, -7f, -5.5f, 0.85f, -6.2f, 0x5B6B7A)
+        k.solid(-6f, 0f, -4.5f, 1.4f, 0.4f, 0.8f, 0x6B4A2E)         // coffee table
+        k.solidMM(1.7f, 0.6f, -7.4f, 1.85f, 2.0f, -5.6f, 0x111418)   // TV on the partition wall
+        m.boxMinMax(1.68f, 0.7f, -7.3f, 1.69f, 1.9f, -5.7f, 0x3A6EA5, emit = 0.8f)
+        // Kitchen + island with pendant lights (gap between island and pendants)
+        k.solidMM(9.2f, 0f, -7.8f, 9.9f, 0.95f, -0.5f, 0xEDEDED)
+        k.solidMM(9.4f, 1.6f, -7.8f, 9.9f, 2.5f, -0.5f, 0xBDB5A8)
+        k.solid(6f, 0f, -4f, 1.1f, 0.95f, 3f, 0x2E3A46)
+        m.box(6f, 0.95f, -4f, 1.2f, 0.05f, 3.1f, 0xF5F5F5)
+        for (pz in floatArrayOf(-5f, -4f, -3f)) {
+            m.box(6f, 2.1f, pz, 0.02f, 1.1f, 0.02f, dark)
+            k.solid(6f, 2.0f, pz, 0.35f, 0.18f, 0.35f, 0xFFE3A0, emit = 1f)
+        }
+        k.gap(5.4f, 1.0f, -5.6f, 6.6f, 2.0f, -2.4f, "Kitchen island", 0)
+        // Upstairs bedroom
+        k.solid(5f, 3.45f, -4f, 2.2f, 0.6f, 2.4f, 0xF4F4F4)
+        m.box(5f, 4.05f, -5f, 2.0f, 0.15f, 0.5f, 0xB9C8D8)
+        k.solid(5f, 3.45f, -2.5f, 2.4f, 1.4f, 0.15f, 0x6B4A2E)
+        // Ceiling lights + art
+        for (x in floatArrayOf(-6f, -2f, 5f)) for (zz in floatArrayOf(-2f, -6f)) m.box(x, 3.12f, zz, 0.6f, 0.06f, 0.6f, 0xFFF4D6, emit = 1f)
+        m.boxMinMax(-9.89f, 1.2f, -2f, -9.88f, 2.3f, -0.5f, 0xE07A5F, emit = 0.4f)
+        m.boxMinMax(-2.9f, 1.2f, 5.88f, -1.5f, 2.2f, 5.89f, 0x3D5A80, emit = 0.4f)
+        // Terrace: infinity pool, loungers, palms
+        m.ground(-8f, -19f, 8f, -12.5f, 0.03f, 0x38B6D6, emit = 0.25f)
+        k.solidMM(-8.3f, 0f, -12.5f, 8.3f, 0.15f, -12.2f, 0xE8E2D6)
+        k.solidMM(-8.3f, 0f, -19.2f, -8f, 0.15f, -12.5f, 0xE8E2D6)
+        k.solidMM(8f, 0f, -19.2f, 8.3f, 0.15f, -12.5f, 0xE8E2D6)
+        for (i in 0 until 4) {
+            val x = -9f + i * 2.4f
+            k.solidMM(x, 0f, -11.5f, x + 0.7f, 0.4f, -9.6f, 0xFFFFFF)
+            m.prism(x + 0.35f, 0f, -9.0f, 0.03f, 2.1f, 4, dark)
+            m.prism(x + 0.35f, 2.0f, -9.0f, 1.1f, 0.35f, 8, 0xF2E3C6, topRadius = 0f)
+        }
+        k.palm(-13f, -14f, 6f, 0.8f); k.palm(13f, -14f, 6.5f, -0.9f); k.palm(-12f, 10f, 6f, 0.5f); k.palm(12f, 10f, 5.5f, -0.6f)
+        m.hills(-300f, 80f, 300f, 400f, 10, 30f, 0x5E8F48, 0x6FA055, 5)
+        return k.finish(Scenario.REAL_ESTATE, floatArrayOf(0f, 1.5f, 16f, 0f), DAY)
+    }
+
+    // ------------------------------------------------------------------ Concert / festival stage (night)
+    private fun concert(): SceneData {
+        val k = Kit(); val m = k.m
+        m.ground(-200f, -200f, 200f, 200f, 0f, 0x2E3B26)
+        k.scenery(180f, 31, 12, rock = 0x1E2330, green = 0x232B22)
+        // Stage deck
+        k.solidMM(-12f, 0f, -36f, 12f, 1.6f, -26f, 0x22252B)
+        m.box(0f, 1.6f, -26.2f, 24f, 0.04f, 0.3f, 0xFF3B8A, emit = 1f)
+        // Truss towers and top beams
+        val truss = 0x9AA0A8
+        for (tx in floatArrayOf(-12f, 12f)) for (tz in floatArrayOf(-26f, -36f)) {
+            for (ox in floatArrayOf(-0.25f, 0.25f)) for (oz in floatArrayOf(-0.25f, 0.25f)) m.box(tx + ox, 0f, tz + oz, 0.07f, 9.5f, 0.07f, truss)
+            var y = 0.5f
+            while (y < 9.5f) { m.box(tx, y, tz, 0.55f, 0.05f, 0.55f, truss); y += 1f }
+            k.col(tx - 0.3f, 0f, tz - 0.3f, tx + 0.3f, 9.5f, tz + 0.3f)
+        }
+        for (tz in floatArrayOf(-26f, -36f)) { k.solidMM(-12f, 9.2f, tz - 0.3f, 12f, 9.8f, tz + 0.3f, truss) }
+        for (tx in floatArrayOf(-12f, 12f)) { k.solidMM(tx - 0.3f, 9.2f, -36f, tx + 0.3f, 9.8f, -26f, truss) }
+        k.gap(-11.7f, 1.6f, -26.6f, 11.7f, 9.2f, -25.4f, "Stage dive-in", 2)
+        // LED wall
+        k.col(-9f, 1.6f, -35.7f, 9f, 8.6f, -35.3f)
+        val led = intArrayOf(0x6A00F4, 0x2DE2FF, 0xFF2D95, 0xB5179E, 0x3A0CA3)
+        for (ix in 0 until 12) for (iy in 0 until 5) {
+            val x0 = -9f + ix * 1.5f; val y0 = 1.6f + iy * 1.4f
+            m.boxMinMax(x0 + 0.03f, y0 + 0.03f, -35.6f, x0 + 1.47f, y0 + 1.37f, -35.4f, led[(ix + iy * 2) % led.size], emit = 1f)
+        }
+        // Speaker stacks
+        for (sx in floatArrayOf(-14f, 14f)) k.solid(sx, 0f, -28f, 2f, 4.5f, 2f, 0x15171C)
+        // Crowd barrier and audience clusters
+        k.solidMM(-14f, 0f, -22.1f, 14f, 1.1f, -21.9f, 0xB9C0C8)
+        k.crowd(-8f, -16f, 3f, 26, 1, 180f, phones = true)
+        k.crowd(0f, -15f, 3.5f, 32, 2, 180f, phones = true)
+        k.crowd(8f, -16f, 3f, 26, 3, 180f, phones = true)
+        k.crowd(-5f, -5f, 3f, 22, 4, 180f, phones = true)
+        k.crowd(6f, -4f, 3f, 22, 5, 180f, phones = true)
+        k.crowd(0f, 6f, 3f, 20, 6, 180f, phones = true)
+        // Front-of-house tent and delay towers
+        k.solid(0f, 0f, 16f, 5f, 2.6f, 4f, 0x1E222A)
+        m.prism(0f, 2.6f, 16f, 3.6f, 1.2f, 4, 0xEDEDED, topRadius = 0f)
+        for (sx in floatArrayOf(-16f, 16f)) {
+            k.solid(sx, 0f, 0f, 0.6f, 8f, 0.6f, truss)
+            m.box(sx, 8f, 0f, 1.2f, 0.6f, 0.6f, 0xFFFFFF, emit = 1f)
+        }
+        // Sweeping spotlight beams (additive glow)
+        val beamColors = intArrayOf(0xFF2D95, 0x2DE2FF, 0xFFFFFF, 0xB5179E, 0x2DE2FF, 0xFF2D95)
+        for (i in 0 until 6) {
+            val bx = -10f + i * 4f; val bz = if (i % 2 == 0) -26f else -36f
+            k.dynamic(glow = true, build = { prism(0f, -14f, 0f, 2.2f, 14f, 8, beamColors[i], topRadius = 0.15f, emit = 1f) }) { t, p, _ ->
+                p.x = bx; p.y = 9.2f; p.z = bz
+                p.yaw = t * 40f + i * 60f; p.tilt = 28f + 12f * sin(t * 0.7f + i)
+            }
+            m.box(bx, 8.9f, bz, 0.5f, 0.3f, 0.5f, 0xFFFFFF, emit = 1f)
+        }
+        // Pyro bursts on the stage front
+        for (i in 0 until 4) {
+            val px = -9f + i * 6f
+            k.dynamic(glow = true, build = { prism(0f, 0f, 0f, 0.5f, 1f, 6, 0xFF8A20, topRadius = 0f, emit = 1f) }) { t, p, _ ->
+                val ph = (t * 0.5f + i * 0.25f) % 2f
+                p.visible = ph < 0.5f
+                p.x = px; p.y = 1.6f; p.z = -26.6f
+                val h = if (ph < 0.5f) sin(ph / 0.5f * PIf) * 6f else 0f
+                p.sy = max(h, 0.01f); p.sx = 0.6f + h * 0.08f; p.sz = p.sx
+            }
+        }
+        return k.finish(Scenario.CONCERT, floatArrayOf(0f, 4f, 26f, 0f), NIGHT)
+    }
+
+    // ------------------------------------------------------------------ Skatepark / action sports
+    /** Quarter pipe: flat edge at local z=0, rising toward local -z to height R, plus a deck. yawQ = quarter turns. */
+    private fun quarterPipe(k: Kit, cx: Float, cz: Float, yawQ: Int, width: Float, r: Float, deck: Float) {
+        val m = k.m; val segs = 6; val hw = width / 2
+        val conc = 0xB4B0A8; val conc2 = 0xA19D95
+        m.at(cx, 0f, cz, yawQ * 90f) {
+            for (i in 0 until segs) {
+                val a0 = PIf / 2 * i / segs; val a1 = PIf / 2 * (i + 1) / segs
+                val z0 = -r * sin(a0); val y0 = r - r * cos(a0); val z1 = -r * sin(a1); val y1 = r - r * cos(a1)
+                m.quad(-hw, y0, z0, hw, y0, z0, hw, y1, z1, -hw, y1, z1, if (i % 2 == 0) conc else conc2)
+                for (sx in floatArrayOf(-hw, hw)) m.quad(sx, 0f, z0, sx, y0, z0, sx, y1, z1, sx, 0f, z1, 0x8E8A82)
+            }
+            if (deck > 0f) {
+                m.quad(-hw, r, -r, hw, r, -r, hw, r, -r - deck, -hw, r, -r - deck, 0x9C9890)
+                m.quad(-hw, 0f, -r - deck, hw, 0f, -r - deck, hw, r, -r - deck, -hw, r, -r - deck, 0x8E8A82)
+                for (sx in floatArrayOf(-hw, hw)) m.quad(sx, 0f, -r, sx, r, -r, sx, r, -r - deck, sx, 0f, -r - deck, 0x8E8A82)
+                m.box(0f, r, -r, width, 0.08f, 0.1f, 0x5A6068)   // coping
+            }
+        }
+        // Colliders: stepped boxes under the curve, rotated by quarter turns
+        fun addLocal(x0: Float, z0: Float, x1: Float, z1: Float, top: Float) {
+            fun rot(x: Float, z: Float): FloatArray = when (((yawQ % 4) + 4) % 4) {
+                0 -> floatArrayOf(x, z); 1 -> floatArrayOf(z, -x); 2 -> floatArrayOf(-x, -z); else -> floatArrayOf(-z, x)
+            }
+            val a = rot(x0, z0); val b = rot(x1, z1)
+            k.col(cx + a[0], 0f, cz + a[1], cx + b[0], top, cz + b[1])
+        }
+        val steps = 5
+        for (i in 1..steps) {
+            val a = PIf / 2 * i / steps; val aPrev = PIf / 2 * (i - 1) / steps
+            val zNear = -r * sin(aPrev); val top = r - r * cos((a + aPrev) / 2)
+            addLocal(-hw, -r - deck, hw, zNear, top)
+        }
+        if (deck > 0f) addLocal(-hw, -r - deck, hw, -r, r)
+    }
+
+    private fun skatepark(): SceneData {
+        val k = Kit(); val m = k.m
+        m.ground(-200f, -200f, 200f, 200f, 0f, 0x6FA055)
+        m.ground(-30f, -40f, 30f, 20f, 0.01f, 0xA6A29A)
+        k.scenery(220f, 41, 12)
+        val r = 3f
+        // Half-pipe
+        quarterPipe(k, 0f, -28f, 0, 8f, r, 2f)
+        quarterPipe(k, 0f, -24f, 2, 8f, r, 2f)
+        // Spine
+        quarterPipe(k, 16f, -6f, 0, 6f, r, 0f)
+        quarterPipe(k, 16f, -12f, 2, 6f, r, 0f)
+        // Bowl (four quarter pipes around a square)
+        val bx = -18f; val bz = -14f; val f = 2f
+        quarterPipe(k, bx, bz - f, 0, 2 * f, 2.2f, 1f)
+        quarterPipe(k, bx, bz + f, 2, 2 * f, 2.2f, 1f)
+        quarterPipe(k, bx + f, bz, 3, 2 * f, 2.2f, 1f)
+        quarterPipe(k, bx - f, bz, 1, 2 * f, 2.2f, 1f)
+        // Rails, ledges, kicker
+        for (i in 0..1) {
+            val z = 4f + i * 5f
+            k.solidMM(-6f, 0.45f, z - 0.04f, 2f, 0.55f, z + 0.04f, 0xD7DCE2)
+            k.solid(-5.5f, 0f, z, 0.08f, 0.45f, 0.08f, 0x555555); k.solid(1.5f, 0f, z, 0.08f, 0.45f, 0.08f, 0x555555)
+        }
+        k.solidMM(8f, 0f, 2f, 14f, 0.6f, 4f, 0x9C9890)
+        m.quad(-23f, 0f, 8f, -17f, 0f, 8f, -17f, 1.2f, 5f, -23f, 1.2f, 5f, 0xB4B0A8)
+        m.quad(-23f, 1.2f, 5f, -17f, 1.2f, 5f, -17f, 0f, 5f, -23f, 0f, 5f, 0x8E8A82)
+        k.col(-23f, 0f, 5f, -17f, 0.6f, 6.5f)
+        // Spectators and trees
+        k.crowd(26f, -20f, 2.5f, 12, 13, -90f)
+        k.crowd(-28f, 6f, 2.5f, 10, 14, 90f)
+        for (i in 0 until 10) { k.tree(-34f + i * 7.5f, 26f, 7f); k.tree(36f, 18f - i * 6f, 8f) }
+        // Light poles
+        for (p in listOf(floatArrayOf(-28f, -36f), floatArrayOf(28f, -36f), floatArrayOf(-28f, 16f), floatArrayOf(28f, 16f))) {
+            k.solid(p[0], 0f, p[1], 0.3f, 10f, 0.3f, 0x555A60)
+            m.box(p[0], 10f, p[1], 1.4f, 0.4f, 0.8f, 0xFFF6D8, emit = 1f)
+        }
+        // Animated riders
+        val board: LowPolyMeshBuilder.() -> Unit = {
+            box(0f, 0.08f, 0f, 0.22f, 0.04f, 0.8f, 0x2B2B2B)
+            for (sz in floatArrayOf(-0.28f, 0.28f)) box(0f, 0f, sz, 0.2f, 0.08f, 0.08f, 0xF0C419)
+        }
+        k.dynamic(build = { board(this); person(0f, 0f, 90f, 0xE63946, y = 0.12f) }) { t, p, _ ->
+            val total = 2f + r * PIf / 2
+            val s = sin(t * 1.4f) * (total - 0.3f)
+            val sign = Math.signum(s); val a = (abs(s) - 2f) / r
+            if (abs(s) <= 2f) { p.z = -26f + s; p.y = 0f; p.tilt = 0f }
+            else { p.z = -26f + sign * (2f + r * sin(a)); p.y = r * (1f - cos(a)); p.tilt = -sign * Math.toDegrees(a.toDouble()).toFloat() }
+            p.x = 1.5f; p.yaw = 0f
+        }
+        k.dynamic(build = { board(this); person(0f, 0f, 90f, 0x2A9D8F, y = 0.12f) }) { t, p, _ ->
+            val a = t * 1.1f
+            p.x = bx + cos(a) * 1.4f; p.z = bz + sin(a) * 1.4f; p.y = 0f
+            p.yaw = -Math.toDegrees(a.toDouble()).toFloat()
+        }
+        k.dynamic(build = {
+            // BMX: frame, wheels, rider
+            for (sz in floatArrayOf(-0.5f, 0.5f)) {
+                for (j in 0 until 8) {
+                    val a0 = 2 * PIf * j / 8; val a1 = 2 * PIf * (j + 1) / 8
+                    tri(0f, 0.33f, sz, 0f, 0.33f + sin(a0) * 0.33f, sz + cos(a0) * 0.33f, 0f, 0.33f + sin(a1) * 0.33f, sz + cos(a1) * 0.33f, 0x1A1A1A)
+                }
+            }
+            box(0f, 0.35f, 0f, 0.06f, 0.35f, 1.0f, 0x3A86FF)
+            person(0f, -0.2f, 0f, 0xFFB703, y = 0.35f)
+        }) { t, p, _ ->
+            val period = 7f; val u = (t % period) / period
+            p.x = -20f; p.z = 16f - u * 26f
+            val jump = (p.z - 6.5f)
+            p.y = if (jump in -4f..0f) 0.6f + (-jump) * (4f + jump) * 0.35f else if (p.z in 5f..8f) (8f - p.z) / 3f * 1.2f else 0f
+            p.yaw = 0f
+        }
+        return k.finish(Scenario.SKATEPARK, floatArrayOf(0f, 2f, 14f, 0f), DAY)
+    }
+
+    // ------------------------------------------------------------------ Beachfront resort & marina (golden hour)
+    private fun yacht(m: LowPolyMeshBuilder, len: Float) {
+        val w = len * 0.28f
+        m.box(0f, 0f, len * 0.08f, w, 1.2f, len * 0.84f, 0xF4F4F4)
+        m.tri(-w / 2, 0f, -len * 0.34f, w / 2, 0f, -len * 0.34f, 0f, 1.2f, -len * 0.5f, 0xF4F4F4)
+        m.tri(-w / 2, 0f, -len * 0.34f, 0f, 1.2f, -len * 0.5f, -w / 2, 1.2f, -len * 0.34f, 0xEAEAEA)
+        m.tri(w / 2, 0f, -len * 0.34f, w / 2, 1.2f, -len * 0.34f, 0f, 1.2f, -len * 0.5f, 0xEAEAEA)
+        m.tri(-w / 2, 1.2f, -len * 0.34f, w / 2, 1.2f, -len * 0.34f, 0f, 1.2f, -len * 0.5f, 0xD9CBB0)
+        m.box(0f, 0.55f, len * 0.08f, w + 0.02f, 0.15f, len * 0.84f, 0x1D3557)
+        m.box(0f, 1.2f, len * 0.12f, w * 0.75f, 1.0f, len * 0.45f, 0xFFFFFF)
+        m.box(0f, 1.6f, len * 0.12f, w * 0.77f, 0.35f, len * 0.46f, 0x223040)
+        m.box(0f, 2.2f, len * 0.18f, w * 0.55f, 0.7f, len * 0.25f, 0xFFFFFF)
+    }
+
+    private fun resort(): SceneData {
+        val k = Kit(); val m = k.m
+        m.ground(-400f, 0f, 400f, 300f, 0f, 0xE8D3A2)                    // sand
+        m.ground(-400f, 40f, 400f, 300f, 0.01f, 0x7FA65A)                // grass behind the beach
+        m.ground(-600f, -600f, 600f, 0f, 0.02f, 0x2F7FA8, emit = 0.6f)   // sea
+        k.g.sphere(-260f, 40f, -420f, 38f, 0xFFD27A, emit = 1f, seg = 10, rings = 6)  // low sun
+        // Pier with pilings (under-pier gaps)
+        k.solidMM(-2f, 2.2f, -60f, 2f, 2.45f, 2f, 0x9A7652)
+        var pz = 0f
+        while (pz >= -60f) {
+            for (sx in floatArrayOf(-1.8f, 1.8f)) k.pillar(sx, pz, 0.16f, 2.2f, 0x6B4E33, 6)
+            m.box(-1.95f, 2.45f, pz, 0.08f, 1f, 0.08f, 0x6B4E33); m.box(1.95f, 2.45f, pz, 0.08f, 1f, 0.08f, 0x6B4E33)
+            pz -= 3f
+        }
+        m.boxMinMax(-2f, 3.3f, -60f, -1.92f, 3.4f, 2f, 0x6B4E33); m.boxMinMax(1.92f, 3.3f, -60f, 2f, 3.4f, 2f, 0x6B4E33)
+        for (gz in floatArrayOf(-10.5f, -25.5f, -40.5f, -55.5f)) k.gap(-1.6f, 0f, gz - 0.3f, 1.6f, 2.15f, gz + 0.3f, "Under pier", 2)
+        m.box(0f, 2.45f, -58f, 0.15f, 3f, 0.15f, 0x444444)
+        m.box(0f, 5.4f, -58f, 0.3f, 0.3f, 0.3f, 0xFFE7A0, emit = 1f)
+        // Marina docks + yachts
+        k.solidMM(2f, 0f, -31f, 40f, 0.5f, -29f, 0xB08A5E)
+        val lens = floatArrayOf(14f, 18f, 12f, 16f)
+        for (i in lens.indices) {
+            val x = 8f + i * 8.5f; val side = if (i % 2 == 0) -1f else 1f
+            val cz = -30f + side * (lens[i] * 0.5f + 1.5f)
+            m.at(x, 0f, cz, if (side < 0) 0f else 180f) { yacht(m, lens[i]) }
+            val w = lens[i] * 0.28f
+            k.col(x - w / 2, 0f, cz - lens[i] / 2, x + w / 2, 2.9f, cz + lens[i] / 2)
+        }
+        // Palm alley along the path to the resort
+        m.ground(-34f, 2f, -26f, 70f, 0.02f, 0xCDBA90)
+        for (i in 0 until 10) {
+            val z = 8f + i * 6f
+            k.palm(-36f, z, 7f + (i % 3), 0.9f); k.palm(-24f, z + 3f, 7.5f + (i % 2), -0.9f)
+        }
+        // Cabanas, loungers, umbrellas
+        for (i in 0 until 5) {
+            val x = 12f + i * 6f; val z = 9f
+            for (ox in floatArrayOf(-1.3f, 1.3f)) for (oz in floatArrayOf(-1.3f, 1.3f)) k.pillar(x + ox, z + oz, 0.08f, 2.6f, 0xFFFFFF, 4)
+            k.solidMM(x - 1.5f, 2.6f, z - 1.5f, x + 1.5f, 2.8f, z + 1.5f, 0xF7F2E8)
+            m.boxMinMax(x - 1.45f, 0.6f, z + 1.3f, x + 1.45f, 2.6f, z + 1.35f, 0xEFE5D2)
+            m.box(x, 0f, z, 1.6f, 0.45f, 1.9f, 0x2A9D8F)
+        }
+        for (i in 0 until 8) {
+            val x = -16f + i * 4f; val z = 18f
+            m.prism(x, 0f, z, 0.03f, 2.2f, 4, 0x555555)
+            m.prism(x, 2.0f, z, 1.3f, 0.45f, 8, if (i % 2 == 0) 0xE76F51 else 0xF4A261, topRadius = 0f)
+            m.box(x + 0.8f, 0f, z + 0.5f, 0.6f, 0.35f, 1.8f, 0xFFFFFF)
+        }
+        // Resort building
+        for (b in 0 until 3) {
+            val x = -10f + b * 22f
+            k.solidMM(x - 9f, 0f, 48f, x + 9f, 12f + b * 3f, 60f, 0xF1E3CC)
+            for (fl in 0 until 4 + b) {
+                m.boxMinMax(x - 9f, 1.5f + fl * 3f, 47.4f, x + 9f, 1.7f + fl * 3f, 48f, 0xFFFFFF)
+                for (wi in 0 until 6) m.boxMinMax(x - 8f + wi * 2.8f, 2.0f + fl * 3f, 47.95f, x - 6.6f + wi * 2.8f, 3.6f + fl * 3f, 47.96f,
+                    if ((wi + fl) % 3 == 0) 0xFFD08A else 0x31506B, emit = if ((wi + fl) % 3 == 0) 0.8f else 0f)
+            }
+        }
+        m.ground(-14f, 30f, 14f, 42f, 0.03f, 0x38B6D6, emit = 0.25f)
+        return k.finish(Scenario.RESORT, floatArrayOf(0f, 6f, 30f, 0f), GOLDEN)
+    }
+
+    // ------------------------------------------------------------------ Freestyle & gate arena (neon night)
+    private fun arena(): SceneData {
+        val k = Kit(); val m = k.m
+        m.ground(-150f, -150f, 150f, 150f, 0f, 0x0D1117)
+        var gl = -150f
+        while (gl <= 150f) {
+            m.ground(gl - 0.05f, -150f, gl + 0.05f, 150f, 0.01f, 0x0E3A66, emit = 0.7f)
+            m.ground(-150f, gl - 0.05f, 150f, gl + 0.05f, 0.01f, 0x0E3A66, emit = 0.7f)
+            gl += 10f
+        }
+        val neon = intArrayOf(0xFF2D95, 0x2DE2FF, 0xFFE02D, 0x7CFF4F)
+        // Gate list: x, y(bottom), z, facing (0 = fly along Z, 1 = fly along X)
+        val gates = listOf(
+            floatArrayOf(0f, 0f, -20f, 0f), floatArrayOf(8f, 1.5f, -40f, 0f), floatArrayOf(22f, 0f, -55f, 1f),
+            floatArrayOf(40f, 3f, -55f, 1f), floatArrayOf(55f, 0f, -35f, 0f), floatArrayOf(55f, 0f, -5f, 0f),
+            floatArrayOf(35f, 1f, 15f, 1f), floatArrayOf(10f, 0f, 25f, 1f), floatArrayOf(-15f, 2f, 15f, 0f),
+            floatArrayOf(-20f, 0f, -10f, 0f),
+        )
+        val gw = 2.5f; val gh = 2.5f; val bar = 0.25f
+        for ((i, gt) in gates.withIndex()) {
+            val x = gt[0]; val y = gt[1]; val z = gt[2]; val col = neon[i % neon.size]
+            if (gt[3] == 0f) {
+                m.gateFrame(x, y, z, gw, gh, bar, col, 1f)
+                k.col(x - gw / 2 - bar, y, z - bar / 2, x - gw / 2, y + gh + bar, z + bar / 2)
+                k.col(x + gw / 2, y, z - bar / 2, x + gw / 2 + bar, y + gh + bar, z + bar / 2)
+                k.col(x - gw / 2 - bar, y + gh, z - bar / 2, x + gw / 2 + bar, y + gh + bar, z + bar / 2)
+                if (y > 0.01f) { k.col(x - gw / 2 - bar, y - bar, z - bar / 2, x + gw / 2 + bar, y, z + bar / 2); m.box(x, 0f, z, 0.3f, y - bar, 0.3f, 0x30343C) }
+                k.gap(x - gw / 2, y, z - 0.4f, x + gw / 2, y + gh, z + 0.4f, "Gate ${i + 1}", 2)
+            } else {
+                m.at(x, 0f, z, 90f) { m.gateFrame(0f, y, 0f, gw, gh, bar, col, 1f) }
+                k.col(x - bar / 2, y, z - gw / 2 - bar, x + bar / 2, y + gh + bar, z - gw / 2)
+                k.col(x - bar / 2, y, z + gw / 2, x + bar / 2, y + gh + bar, z + gw / 2 + bar)
+                k.col(x - bar / 2, y + gh, z - gw / 2 - bar, x + bar / 2, y + gh + bar, z + gw / 2 + bar)
+                if (y > 0.01f) { k.col(x - bar / 2, y - bar, z - gw / 2 - bar, x + bar / 2, y, z + gw / 2 + bar); m.box(x, 0f, z, 0.3f, y - bar, 0.3f, 0x30343C) }
+                k.gap(x - 0.4f, y, z - gw / 2, x + 0.4f, y + gh, z + gw / 2, "Gate ${i + 1}", 0)
+            }
+        }
+        // Towers with neon bands
+        val towers = listOf(floatArrayOf(-40f, -40f, 22f), floatArrayOf(30f, -25f, 16f), floatArrayOf(-35f, 35f, 18f), floatArrayOf(45f, 40f, 26f))
+        for ((i, t) in towers.withIndex()) {
+            k.solid(t[0], 0f, t[1], 4f, t[2], 4f, 0x1A1F2B)
+            var y = 2f
+            while (y < t[2]) { m.box(t[0], y, t[1], 4.05f, 0.25f, 4.05f, neon[i % neon.size], emit = 1f); y += 4f }
+        }
+        // Elevated power-loop gap between two towers
+        k.solid(-6f, 0f, -70f, 3f, 14f, 3f, 0x1A1F2B); k.solid(6f, 0f, -70f, 3f, 14f, 3f, 0x1A1F2B)
+        k.solidMM(-4.5f, 13.4f, -70.5f, 4.5f, 14f, -69.5f, 0xFF2D95, emit = 1f)
+        k.solidMM(-4.5f, 10f, -70.5f, 4.5f, 10.5f, -69.5f, 0x2DE2FF, emit = 1f)
+        k.gap(-4.5f, 10.5f, -70.6f, 4.5f, 13.4f, -69.4f, "Power loop", 2)
+        k.gap(-4.5f, 0f, -70.6f, 4.5f, 10f, -69.4f, "Tower dive", 2)
+        // Floating orbit rings (glow)
+        for (i in 0 until 3) {
+            k.dynamic(glow = true, build = { gateFrame(0f, 0f, 0f, 6f, 6f, 0.3f, neon[(i + 1) % 4], 1f) }) { t, p, _ ->
+                p.x = -60f + i * 10f; p.y = 6f + sin(t + i) * 1.5f; p.z = -60f; p.yaw = t * 25f * (if (i % 2 == 0) 1f else -1f)
+            }
+        }
+        k.scenery(200f, 51, 10, rock = 0x0F1420, green = 0x121828)
+        return k.finish(Scenario.ARENA, floatArrayOf(0f, 1.5f, 8f, 0f), NEON)
+    }
+}

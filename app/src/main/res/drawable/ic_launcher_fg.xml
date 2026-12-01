@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Low-poly drone: four rotors on an X frame, inside the 66dp safe zone of the 108dp icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFB020" android:pathData="M36,36 L72,72 L69,75 L33,39 Z" />
+    <path android:fillColor="#FFB020" android:pathData="M72,36 L36,72 L33,69 L69,33 Z" />
+    <path android:fillColor="#38D9F5" android:pathData="M34,26 L42,34 L34,42 L26,34 Z" />
+    <path android:fillColor="#38D9F5" android:pathData="M74,26 L82,34 L74,42 L66,34 Z" />
+    <path android:fillColor="#38D9F5" android:pathData="M34,66 L42,74 L34,82 L26,74 Z" />
+    <path android:fillColor="#38D9F5" android:pathData="M74,66 L82,74 L74,82 L66,74 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M47,47 L61,47 L61,61 L47,61 Z" />
+    <path android:fillColor="#FF3B5C" android:pathData="M51,49 L57,49 L57,53 L51,53 Z" />
+</vector>

@@ -1,0 +1,106 @@
+# FPV Motion Sim
+
+Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over a USB OTG cable
+(or the on-screen touch sticks). Created by **Mark Dave**.
+
+Scenarios: Gap Practice (Wide / Med / Tight), Car Chase, Wedding, Real Estate one-take, Concert,
+Skatepark, Beach Resort & Marina, Gate Arena. Cine / Normal / Sport rates, VR split-screen,
+rule-of-thirds grid + horizon line + reticle, **flight recording to MP4**, Wi-Fi co-op, sound studio.
+
+---
+
+## 1. Put the project on GitHub (once)
+
+1. Sign in at **github.com** as `gnotesamsung7-hue`.
+2. Top-right **+** → **New repository**.
+   - Repository name: `fpv-motion-sim` (exactly this, or the QR code will point to the wrong place)
+   - Public
+   - Do **not** tick "Add a README"
+   - Click **Create repository**.
+3. On the new empty repo page, click the link **uploading an existing file**.
+4. Unzip `fpv-motion-sim.zip` on your laptop. Open the unzipped `fpv-motion-sim` folder, select **everything
+   inside it** (including the `.github` folder) and drag it into the browser window.
+5. Wait until all files show in the list, then click **Commit changes**.
+
+## 2. Let GitHub build the APK
+
+1. Click the **Actions** tab of the repo. A run called **Build APK** starts by itself.
+   (If GitHub asks to enable workflows, click the green button to allow them.)
+2. Wait for the green tick (about 5–8 minutes the first time).
+3. If it turns red, open the run, click the failed step, copy the log and send it to me.
+
+## 3. Download the APK
+
+Pick any of these:
+- **Releases** (right side of the repo page) → newest **FPV Motion Sim build N** → tap `fpv-motion-sim.apk`.
+- **Actions** → the green run → scroll to **Artifacts** → `fpv-motion-sim-apk` (a .zip with `app-debug.apk` inside).
+- **Scan the QR code** (in the app under *Share App*, or print `qr-card.html`). It always gives the newest build.
+
+## 4. Install on the phone (sideload)
+
+1. Open the download on the phone and tap the APK.
+2. If Android warns about unknown apps: **Settings** → allow **Install unknown apps** for your browser or Files app → go back → **Install**.
+3. Open **FPV Motion Sim**. The title screen shows the version and the credits.
+
+> Updating later: without a signing key (section 6), every new build has a different signature,
+> so Android says "App not installed". Uninstall the old app first. This deletes the app's saved settings
+> (byte offsets, calibration, your recorded sounds).
+
+## 5. Connect the DJI RC Motion 3
+
+1. Turn the motion controller on.
+2. Plug it into the phone with a **USB-C OTG** cable/adapter.
+3. Android asks to open FPV Motion Sim for this device → **OK** (tick "always" if offered).
+   Or tap **Connect OTG** in the top bar. If several USB devices are attached, pick the DJI one from the list.
+4. The button turns green: `USB ✓ 60 Hz`. The touch sticks disappear while USB data is arriving.
+
+**First-time byte mapping.** DJI does not publish the USB packet layout, so map it once:
+1. Tap **Bytes**. The panel shows the raw bytes 0–31 live, in hex and decimal.
+2. Squeeze the trigger slowly. Watch which byte goes from ~0 to ~255. Set **Trigger** to that index with − / +.
+3. Tilt your wrist forward/back. Find the pair of bytes that changes smoothly; set **Pitch** to the first byte of the pair.
+4. Roll your wrist left/right; set **Roll** the same way.
+5. Push the mini joystick left/right and up/down; set **Joy X** and **Joy Y**.
+6. If a direction is backwards, tap **Pitch: normal / Roll: normal** to invert it. Use **× / ÷** if the
+   IMU angles are too small or too large (wrist at 45° should show about 45° in the green line).
+7. Hold the controller level and tap **Zero / Calibrate**.
+
+Everything saves automatically. If the panel shows **no bytes at all**, your controller firmware may not
+send data over USB. Tell me what the USB button and the device list show.
+
+## 6. Optional: fixed signing key (updates without uninstalling)
+
+The repo is public, so the key goes in **GitHub Secrets**, never in the files.
+Ask me to generate a keystore for you, then add these four secrets:
+**Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
+
+| Name | Value |
+|---|---|
+| `KEYSTORE_BASE64` | the long base64 text of the keystore file |
+| `KEYSTORE_PASSWORD` | keystore password |
+| `KEY_ALIAS` | key alias |
+| `KEY_PASSWORD` | key password |
+
+The next build uses it automatically. **Keep a backup of the keystore file and passwords** somewhere safe
+(e.g. a password manager). If you lose them, everyone has to uninstall to update again.
+The first install with the new key also needs one uninstall of the old (debug-signed) app.
+
+## 7. Controls
+
+| Input | Controller | Touch fallback |
+|---|---|---|
+| Forward thrust | Trigger | THR slider (stays where you leave it) |
+| Climb / dive angle | Wrist pitch | Right stick up/down |
+| Bank + turn | Wrist roll | Right stick left/right |
+| Altitude | Mini joystick up/down | Left stick up/down |
+| Sideways crab slide | Mini joystick left/right | Left stick left/right |
+
+Top bar: USB · Scenario · Gap tier (Gaps) / Cars Slow-Fast (Car Chase) · Rate · Zero / Calibrate ·
+Reset Position · ● REC · Grid · VR · Bytes · Menu.
+
+**Recording:** ● REC saves the clean camera view (no OSD) as a 1280×720 MP4 to *Movies/FPV Motion Sim*.
+
+**Wi-Fi co-op:** Menu → Wi-Fi Co-op. One phone hosts, the other joins (same Wi-Fi, or join the host's
+hotspot). You see each other's drone; the friend follows the host's scenario and timing.
+
+**Sound studio:** Menu → Sound Studio. Record your own voice for gap cleared, clip, streak, start,
+controller connected and recording. Reset goes back to the built-in beeps.

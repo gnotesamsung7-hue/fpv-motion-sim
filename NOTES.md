@@ -1,0 +1,49 @@
+# NOTES – FPV Motion Sim
+
+Source of truth for decisions. Update on every change.
+
+## Identity
+- Repo: `gnotesamsung7-hue/fpv-motion-sim` (public)
+- Package / applicationId: `com.markdave.fpvsim` (changing it = users must uninstall, losing saved data)
+- Version: `versionName` in `app/build.gradle.kts` (shown on the title screen and the QR card). Bump `versionCode` too.
+- Credits: "Created by Mark Dave" on the title screen, Credits dialog, share text and QR card.
+- QR / share link: `https://github.com/gnotesamsung7-hue/fpv-motion-sim/releases/latest/download/fpv-motion-sim.apk`
+  (built from `repoOwner` / `repoName` in `app/build.gradle.kts`; the workflow publishes a release asset with this exact name)
+
+## Build
+- GitHub Actions only (`.github/workflows/build-apk.yml`): JDK 17 Temurin, setup-android v3, `./gradlew assembleDebug`.
+- AGP 8.5.2, Gradle 8.7 wrapper, Kotlin 1.9.24, compileSdk/targetSdk 34, minSdk 26.
+- Dependencies: kotlinx-coroutines-android, zxing core (QR). No AndroidX, no game engine.
+- Signing: optional secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Without them: throwaway debug key per build.
+
+## Architecture
+- `DjiUsbHidManager` – USB host, permission receiver, auto-connect on attach (manifest filter vendor 11427), device picker.
+  Prefers HID interrupt IN; falls back to any interrupt/bulk IN endpoint. Reads on Dispatchers.IO.
+- `ControllerState.kt` – shared input/telemetry + `ByteMap` (offsets, IMU scale, inverts, zero baseline in SharedPreferences).
+- `ByteTunerPanel` – live hex/decimal bytes 0–31, highlighted mapped bytes, +/- offsets.
+- `FpvPhysicsEngine` – point-to-fly kinematics, sphere-vs-AABB collisions (0.15 m prop-guard radius), gap zones
+  (cleared = enter + exit through the far side with no clip), proximity distance.
+- `LowPolyMeshBuilder` – flat-shaded triangles, 10 floats/vertex (pos, face normal, color, emissive).
+- `Scenarios` – all 8 worlds built in code; colliders and gap zones created together with the geometry.
+- `FpvGlRenderer` – GLES 3.0, one shader, sky dome, fog, additive glow pass, VR split-screen.
+- `FlightRecorder` – MediaRecorder surface input; scene rendered a second time into it at 30 fps (EGL_RECORDABLE config).
+- `CoopLink` – UDP port 47800, host broadcasts beacon + pose 20 Hz; joiner follows host scenario + scene clock.
+- `SoundStudio` – mic recordings per event (m4a in app storage), synthesized default tones.
+- `HudOverlayView` – OSD, framing guides, proximity warning, flashes, touch sticks.
+
+## Assumptions / open points
+- The RC Motion 3 USB report layout is unknown (DJI doesn't publish it). Default offsets are guesses: trigger 8,
+  pitch 2–3, roll 4–5, joyX 10, joyY 11, IMU scale 90°/32767. Tune with the Bytes panel and record the real values here.
+- Public reports differ on whether the RC Motion 3 streams over USB at all (one Steam user reports it not detected).
+- Recorded video has no OSD and no audio (clean feed).
+
+## Verified (Dec 2026, v1.0.0)
+- All Kotlin compiles against android.jar (API 33) with zero errors/warnings (coroutines/zxing/BuildConfig stubbed).
+- All 8 scenarios (+3 gap tiers) build on the JVM; spawn points are clear; 20 s test flights have no NaN; gap and clip events fire;
+  roll → right turn, pitch → climb, joystick → strafe/climb confirmed. Real-estate one-take path (front door → terrace) is clear.
+- Software-rendered previews of every scenario looked correct.
+- QR card renders in headless Chrome; its QR decodes to the latest-release URL.
+
+## Not tested yet
+- The Gradle/APK build itself (first Actions run), real phone, USB OTG with the controller, GL shaders on a GPU,
+  MP4 recording, two-phone co-op, mic recording, in-app ZXing QR.
