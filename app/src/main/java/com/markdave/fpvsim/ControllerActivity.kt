@@ -46,7 +46,7 @@ import kotlin.math.min
 /**
  * Turns this phone into a DJI-Motion-style controller for the simulator phone.
  * Pistol grip in the right hand: phone upright, screen facing right, back in the palm.
- * Tilt wrist forward = dive, tip the top right = bank/turn. Volume up/down held = full forward/backward thrust.
+ * Tilt wrist forward = dive, tip the top right = bank/turn. Volume up/down = cruise control (+/-10% per press).
  * Thumb: mini joystick (altitude / slide) at the top of the screen, optional trigger bar below it.
  */
 class ControllerActivity : Activity(), SensorEventListener {
@@ -74,12 +74,12 @@ class ControllerActivity : Activity(), SensorEventListener {
     private var zeroPending = true
     @Volatile private var pitchDeg = 0f
     @Volatile private var rollDeg = 0f
-    @Volatile private var volUp = false
-    @Volatile private var volDown = false
+    @Volatile private var cruise = 0f          // -1..1, set with the volume buttons, stays until changed
+    private var lastStepMs = 0L
     private val prefs by lazy { getSharedPreferences("pad", Context.MODE_PRIVATE) }
 
-    /** Volume+ held = full forward, Volume- held = full backward, else the on-screen trigger bar. */
-    private val thrust get() = if (volUp) 1f else if (volDown) -1f else pad.trigger
+    /** Cruise speed from the volume buttons, plus the on-screen trigger bar as a boost. */
+    private val thrust get() = (cruise + pad.trigger).coerceIn(-1f, 1f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +95,7 @@ class ControllerActivity : Activity(), SensorEventListener {
         col.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f))
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt()) }
         row.addView(button("Zero / Level") { zeroPending = true })
+        row.addView(button("Stop") { cruise = 0f })
         row.addView(button("Reset drone") { resetCounter = (resetCounter + 1) and 0x7F })
         row.addView(button("Type sim IP") { askIp() })
         col.addView(row)
@@ -103,7 +104,8 @@ class ControllerActivity : Activity(), SensorEventListener {
         col.addView(TextView(this).apply {
             textSize = 12f; setTextColor(Color.LTGRAY)
             text = "Right hand, phone upright, screen facing right, back in your palm (like the Motion 3 grip).\n" +
-                "Tilt wrist forward = dive · tip the top right = bank & turn · Vol+ = forward · Vol− = backward.\n" +
+                "Tilt wrist forward = dive · tip the top right = bank & turn.\n" +
+                "Cruise control: Vol+ = 10% faster · Vol− = 10% slower (below 0 = backward) · Stop = 0.\n" +
                 "Hold your normal resting angle and tap Zero / Level. It is remembered."
         })
         setContentView(col)
@@ -113,10 +115,11 @@ class ControllerActivity : Activity(), SensorEventListener {
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; textSize = 13f; isAllCaps = false; setTextColor(Color.WHITE)
+        text = label; textSize = 12f; isAllCaps = false; setTextColor(Color.WHITE)
         background = GradientDrawable().apply { setColor(Color.rgb(28, 40, 58)); cornerRadius = 8 * dp }
-        setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() }
+        minWidth = 0; minimumWidth = 0
+        setPadding((8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() }
         setOnClickListener { onClick() }
     }
 
@@ -152,20 +155,23 @@ class ControllerActivity : Activity(), SensorEventListener {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> { volUp = true; return true }
-            KeyEvent.KEYCODE_VOLUME_DOWN -> { volDown = true; return true }
+        val step = when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 0.1f
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -0.1f
+            else -> return super.onKeyDown(keyCode, event)
         }
-        return super.onKeyDown(keyCode, event)
+        // One step per press; holding the button keeps stepping about 6 times a second.
+        val now = System.currentTimeMillis()
+        if (event.repeatCount == 0 || now - lastStepMs >= 160) {
+            cruise = (Math.round((cruise + step) * 10f) / 10f).coerceIn(-1f, 1f)
+            lastStepMs = now
+        }
+        return true
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> { volUp = false; return true }
-            KeyEvent.KEYCODE_VOLUME_DOWN -> { volDown = false; return true }
-        }
-        return super.onKeyUp(keyCode, event)
-    }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) true
+        else super.onKeyUp(keyCode, event)
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
@@ -251,7 +257,7 @@ class ControllerActivity : Activity(), SensorEventListener {
                 else -> "Searching for the simulator phone… Same Wi-Fi or hotspot, and FPV Motion Sim open on it."
             }
             status.setTextColor(if (connected) Color.rgb(120, 255, 150) else Color.rgb(255, 200, 80))
-            pad.pitch = pitchDeg; pad.roll = rollDeg; pad.thrust = thrust
+            pad.pitch = pitchDeg; pad.roll = rollDeg; pad.thrust = thrust; pad.cruise = cruise
             pad.invalidate()
             ui.postDelayed(this, 100)
         }
@@ -265,6 +271,7 @@ class ControllerActivity : Activity(), SensorEventListener {
         var pitch = 0f
         var roll = 0f
         var thrust = 0f
+        var cruise = 0f
 
         private val dp = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -336,7 +343,8 @@ class ControllerActivity : Activity(), SensorEventListener {
             val top = trigBottom - trigger * (trigBottom - trigTop)
             fill.color = Color.argb(200, 255, 176, 32)
             c.drawRoundRect(trigLeft, top, trigRight, trigBottom, 14 * dp, 14 * dp, fill)
-            c.drawText("TRIGGER (or Vol+ / Vol−)", trigLeft - 20 * dp, trigTop - 10 * dp, text)
+            c.drawText("CRUISE %+4.0f%%  (Vol+ / Vol−)".format(cruise * 100), 12 * dp, 50 * dp, text)
+            c.drawText("TRIGGER = boost", trigLeft, trigTop - 10 * dp, text)
             c.drawText("slide thumb up", trigLeft + 6 * dp, trigBottom - 12 * dp, text)
         }
     }

@@ -60,9 +60,10 @@ so a second phone stands in for it.
    Hold it at your normal resting angle (e.g. 10° tilted) and tap **Zero / Level**. The app remembers it.
    - Tilt your wrist forward = dive, back = climb
    - Tip the top of the phone right / left = bank and turn
-   - **Volume +** held = full forward thrust · **Volume −** held = full backward · let go = stop
+   - **Cruise control:** each **Volume +** press = 10% faster, each **Volume −** press = 10% slower (hold to keep
+     stepping). Below 0% you fly backward. The speed stays until you change it. **Stop** sets it to 0.
    - Thumb on the screen: mini joystick at the top for altitude (up/down) and sideways slide (left/right)
-   - The **TRIGGER** bar below the joystick also works (slide up, springs back)
+   - The **TRIGGER** bar below the joystick adds a boost on top of the cruise speed (slide up, springs back)
    - **Reset drone** puts the drone back at the start
 6. If the controller keeps saying "Searching…", tap **Type sim IP** and type the IP shown on the simulator phone
    under **Menu → Phone Controller**.

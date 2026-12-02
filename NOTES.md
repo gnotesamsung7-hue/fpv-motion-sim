@@ -41,6 +41,8 @@ Source of truth for decisions. Update on every change.
 - v1.2.0: pistol grip (right hand, upright, screen facing right). pitch = atan2(gx, gy), roll = -atan2(gz, gy), relative to a
   Zero saved in prefs ("pad"). Volume+/- held = throttle +1/-1 (backward allowed, sim clamps -1..1); else trigger bar.
   Layout: joystick at the top under the thumb, trigger bar below, buttons + status at the bottom.
+- v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
+  Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
 ## Assumptions / open points
 - The RC Motion 3 USB report layout is unknown (DJI doesn't publish it). Default offsets are guesses: trigger 8,
