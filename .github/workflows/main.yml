@@ -61,6 +61,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: FPV Motion Sim build ${{ github.run_number }}
+          name: Gabriel FPV Sim build ${{ github.run_number }}
           make_latest: true
           files: fpv-motion-sim.apk

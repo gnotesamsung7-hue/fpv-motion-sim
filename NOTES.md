@@ -1,4 +1,4 @@
-# NOTES – FPV Motion Sim
+# NOTES – Gabriel FPV Sim (repo fpv-motion-sim)
 
 Source of truth for decisions. Update on every change.
 
@@ -44,6 +44,25 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.0.0 (12 Dec 2026): holo levels, FX pack, rename
+- App name "Gabriel FPV Sim" (Mark's choice). Package `com.markdave.fpvsim`, repo name and QR link unchanged.
+- `assets/neo.json`, `assets/avata.json`: the GabrielFPV portfolio's 3D scans (binary STL in base64 + 4 props with hub and
+  spin direction). `DroneModel.kt` loads them like the site: Z-up -> Y-up, centered, 1 unit across, 35° outline edges.
+  Noses: Neo faces +Z, Avata faces -Z (as on the site).
+- avata.json now includes a modelled battery pack (144 triangles merged into the body STL; bbox unchanged, so the site's
+  scaling is identical). Generator: battery between the cage rails, rear overhang, gold contacts. Same file works on the site.
+- Levels: HOLO_GAPS (30 gates 11 m apart, block windows 2.3x1.6 -> 1.9x1.3 -> 1.5x1.05 per 10 gates, or rings r 1.25/1.0/0.8,
+  seeded so the course is fixed) and HOLO_CHASE (the site's loop course, 2 drifting neon cars, pace 13–25 m/s by curvature,
+  5 gantries counted as gaps). Neon look = dark fill + emissive core bars + additive glow bars.
+- View toggle FPV / Behind, saved per level (holo levels default Behind). Chase cam 1.05 m back, 0.38 m up, smoothed.
+  Own drone: Neo 0.32 m, Avata 0.36 m, solid scan + faint green outline + ground ring. OSD "CAR x m" in car levels.
+- FX pack: BootView (2.8 s full on first launch / new version, 1 s quick, tap to skip, none when FX Off), TouchFxLayer
+  (ripple + lock-on bracket at taps, never takes touches), sounds BOOT/BUTTON/WHOOSH synthesized (sound studio can
+  replace them), volume + mute, title hologram (holo shader: fresnel + slow scanlines; additive on dark, alpha on light),
+  FX Full/Lite/Off (reduce-motion phones start in Lite). Glow pulses are slow (<1 Hz).
+- Light/dark: `Palette` (theme = follow phone / light / dark in Settings, applied with setTheme before first paint,
+  windowDisablePreview). Menus, HUD panels, dialogs, controller screen follow it; 3D worlds keep their own look.
+
 ## Assumptions / open points
 - The RC Motion 3 USB report layout is unknown (DJI doesn't publish it). Default offsets are guesses: trigger 8,
   pitch 2–3, roll 4–5, joyX 10, joyY 11, IMU scale 90°/32767. Tune with the Bytes panel and record the real values here.
@@ -58,6 +77,7 @@ Source of truth for decisions. Update on every change.
 - QR card renders in headless Chrome; its QR decodes to the latest-release URL.
 
 ## Not tested yet
+- v2.0.0 on a phone: holo levels frame rate (~200k vertices), title hologram, boot animation, tap effects, themes, sounds.
 - Phone controller on real phones (Wi-Fi latency, sensor feel, hotspot discovery).
 - The Gradle/APK build itself (first Actions run), real phone, USB OTG with the controller, GL shaders on a GPU,
   MP4 recording, two-phone co-op, mic recording, in-app ZXing QR.

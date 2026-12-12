@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -52,6 +53,10 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private lateinit var tierBtn: Button
     private lateinit var rateBtn: Button
     private lateinit var recBtn: Button
+    private lateinit var viewBtn: Button
+    private lateinit var fxLayer: TouchFxLayer
+    private lateinit var holoBadge: TextView
+    private var boot: BootView? = null
     private lateinit var scenarioSpinner: Spinner
     private var coop: CoopLink? = null
     private var phoneLink: RemoteControllerLink? = null
@@ -63,7 +68,11 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private val dp by lazy { resources.displayMetrics.density }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Palette.load(this)
+        Fx.load(this)
+        setTheme(Palette.activityTheme)          // light or dark before the first frame is drawn
         super.onCreate(savedInstanceState)
+        window.decorView.setBackgroundColor(Palette.bg)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -85,6 +94,8 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         renderer.requestedTier = GapTier.values()[prefs.getInt("tier", 1).coerceIn(0, 2)]
         renderer.rateMode = RateMode.values()[prefs.getInt("rate", 1).coerceIn(0, 2)]
         Scenarios.carsFast = prefs.getBoolean("carsFast", false)
+        renderer.thirdPerson = viewPref(renderer.requestedScenario)
+        renderer.holoDrone = prefs.getString("holoDrone", "neo") ?: "neo"
 
         val root = FrameLayout(this)
         glView = GLSurfaceView(this).apply {
@@ -109,6 +120,20 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
 
         title = buildTitleScreen()
         root.addView(title, FrameLayout.LayoutParams(-1, -1))
+        fxLayer = TouchFxLayer(this)
+        root.addView(fxLayer, FrameLayout.LayoutParams(-1, -1))
+
+        // Boot sequence: full on first launch and after an update, quick otherwise, none with FX off.
+        if (savedInstanceState == null && Fx.level != Fx.OFF) {
+            val full = Fx.level == Fx.FULL && prefs.getInt("bootVersion", 0) != BuildConfig.VERSION_CODE
+            boot = BootView(this, full, BuildConfig.VERSION_NAME) {
+                boot?.let { root.removeView(it) }; boot = null
+                prefs.edit().putInt("bootVersion", BuildConfig.VERSION_CODE).apply()
+                sound.play(SoundEvent.WHOOSH)
+            }
+            root.addView(boot, FrameLayout.LayoutParams(-1, -1))
+            sound.play(SoundEvent.BOOT)
+        }
 
         setContentView(root)
         usb.register()
@@ -118,11 +143,11 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
 
     // ------------------------------------------------------------------ UI building
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; textSize = 12f; isAllCaps = false; setTextColor(Color.WHITE)
+        text = label; textSize = 12f; isAllCaps = false; setTextColor(Palette.text)
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
-        background = GradientDrawable().apply { setColor(Color.argb(150, 20, 28, 40)); cornerRadius = 8 * dp; setStroke((1 * dp).toInt(), Color.argb(90, 255, 255, 255)) }
-        setOnClickListener { onClick() }
+        background = GradientDrawable().apply { setColor(Palette.button); cornerRadius = 8 * dp; setStroke((1 * dp).toInt(), Palette.buttonStroke) }
+        setOnClickListener { sound.play(SoundEvent.BUTTON); onClick() }
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (5 * dp).toInt() }
     }
 
@@ -137,14 +162,16 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         scenarioSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Scenario.values().map { it.label })
             setSelection(renderer.requestedScenario.ordinal)
-            background = GradientDrawable().apply { setColor(Color.argb(150, 20, 28, 40)); cornerRadius = 8 * dp }
+            background = GradientDrawable().apply { setColor(Palette.button); cornerRadius = 8 * dp }
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    (v as? TextView)?.setTextColor(Color.WHITE)
+                    (v as? TextView)?.setTextColor(Palette.text)
                     val s = Scenario.values()[pos]
                     if (renderer.requestedScenario != s) {
                         renderer.requestedScenario = s
                         prefs.edit().putInt("scenario", pos).apply()
+                        renderer.thirdPerson = viewPref(s)
+                        updateViewButton()
                     }
                     updateTierButton()
                 }
@@ -158,6 +185,8 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         row.addView(tierBtn)
         rateBtn = button("") { cycleRate() }
         row.addView(rateBtn)
+        viewBtn = button("") { toggleView() }
+        row.addView(viewBtn)
         row.addView(button("Zero / Calibrate") { calibrate() })
         row.addView(button("Reset Position") { renderer.resetRequested = true; sound.play(SoundEvent.START) })
         recBtn = button("● REC") { toggleRecording() }
@@ -169,55 +198,181 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         row.addView(button("VR") { setVr(true) })
         row.addView(button("Bytes") { toggleTuner() })
         row.addView(button("Menu") { showTitle(true) })
-        updateTierButton(); updateRateButton()
+        updateTierButton(); updateRateButton(); updateViewButton()
         return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 
     private fun buildTitleScreen(): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setBackgroundColor(Color.argb(225, 8, 12, 20))
-            isClickable = true
-        }
-        col.addView(TextView(this).apply {
-            text = "FPV MOTION SIM"; textSize = 34f; setTextColor(Color.rgb(56, 217, 245)); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-        })
-        col.addView(TextView(this).apply {
-            text = "Cinematic gap, chase & event practice for DJI RC Motion 3"; textSize = 14f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER
-        })
-        col.addView(TextView(this).apply {
-            text = "Created by Mark Dave"; textSize = 15f; setTextColor(Color.rgb(255, 176, 32)); gravity = Gravity.CENTER
-            setPadding(0, (6 * dp).toInt(), 0, (12 * dp).toInt())
-        })
-        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        buttons.addView(button("  FLY  ") { showTitle(false) }.apply { textSize = 18f })
-        buttons.addView(button("Phone Controller") { showPhoneControllerDialog() })
-        buttons.addView(button("Wi-Fi Co-op") { showCoopDialog() })
-        buttons.addView(button("Sound Studio") { showSoundStudio() })
-        buttons.addView(button("Share App (QR)") { showShareDialog() })
-        buttons.addView(button("Credits") { showCredits() })
-        col.addView(buttons)
-        col.addView(TextView(this).apply {
-            text = "v${BuildConfig.VERSION_NAME}"; textSize = 13f; setTextColor(Color.GRAY); gravity = Gravity.CENTER
-            setPadding(0, (14 * dp).toInt(), 0, 0)
-        })
+        // Left: menu panel. Right: the GL view shows the spinning hologram (drag to rotate, pinch to zoom).
+        val split = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val leftBox = FrameLayout(this).apply { setBackgroundColor(Palette.menuPanel); isClickable = true }
         // Optional artwork: drop app/src/main/assets/title_bg.jpg into the repo (see ART_PROMPTS.md).
-        val frame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(8, 12, 20)) }
         try {
             assets.open("title_bg.jpg").use { stream ->
-                frame.addView(ImageView(this).apply {
-                    setImageBitmap(BitmapFactory.decodeStream(stream)); scaleType = ImageView.ScaleType.CENTER_CROP
+                leftBox.addView(ImageView(this).apply {
+                    setImageBitmap(BitmapFactory.decodeStream(stream)); scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.35f
                 }, FrameLayout.LayoutParams(-1, -1))
-                col.setBackgroundColor(Color.argb(150, 8, 12, 20))
             }
         } catch (_: Exception) {}
-        frame.addView(col, FrameLayout.LayoutParams(-1, -1))
-        return frame
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((16 * dp).toInt(), (14 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+        }
+        col.addView(TextView(this).apply {
+            text = "GABRIEL FPV SIM"; textSize = 28f; setTextColor(Palette.accent); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        })
+        col.addView(TextView(this).apply {
+            text = "Gap, chase, event and holo practice"; textSize = 13f; setTextColor(Palette.subText); gravity = Gravity.CENTER
+        })
+        col.addView(TextView(this).apply {
+            text = "Created by Mark Dave"; textSize = 14f; setTextColor(Palette.amber); gravity = Gravity.CENTER
+            setPadding(0, (4 * dp).toInt(), 0, (10 * dp).toInt())
+        })
+        col.addView(button("  FLY  ") { showTitle(false) }.apply {
+            textSize = 18f; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (6 * dp).toInt() }
+        })
+        val items = listOf<Pair<String, () -> Unit>>(
+            "Phone Controller" to { showPhoneControllerDialog() }, "Wi-Fi Co-op" to { showCoopDialog() },
+            "Sound Studio" to { showSoundStudio() }, "Settings" to { showSettings() },
+            "Share App (QR)" to { showShareDialog() }, "Credits" to { showCredits() },
+        )
+        for (pair in items.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((label, action) in pair) row.addView(button(label, action).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (5 * dp).toInt(); bottomMargin = (5 * dp).toInt() }
+            })
+            col.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        col.addView(TextView(this).apply {
+            text = "v${BuildConfig.VERSION_NAME}"; textSize = 13f; setTextColor(Palette.subText); gravity = Gravity.CENTER
+            setPadding(0, (8 * dp).toInt(), 0, 0)
+        })
+        leftBox.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1))
+        split.addView(leftBox, LinearLayout.LayoutParams(0, -1, 42f))
+
+        // Right: transparent touch area over the hologram, with its badge and the Neo/Avata switch.
+        val right = FrameLayout(this)
+        holoBadge = TextView(this).apply {
+            textSize = 12f; setTextColor(Palette.accent); typeface = Typeface.MONOSPACE
+            setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), 0)
+        }
+        right.addView(holoBadge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        right.addView(button("") { switchHoloDrone() }.also { b -> b.tag = "holoSwitch" },
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, (12 * dp).toInt(), (12 * dp).toInt()) })
+        right.addView(TextView(this).apply {
+            text = "Drag to rotate · pinch to zoom"; textSize = 11f; setTextColor(Palette.subText)
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins((12 * dp).toInt(), 0, 0, (18 * dp).toInt()) })
+        right.setOnTouchListener(holoTouch)
+        split.addView(right, LinearLayout.LayoutParams(0, -1, 58f))
+        renderer.holoLeft = 0.42f
+        right.post { updateHoloLabels(right) }
+        return split
+    }
+
+    private fun updateHoloLabels(right: View = title) {
+        val neo = renderer.holoDrone == "neo"
+        holoBadge.text = if (neo) "HOLO VIEW // DJI NEO" else "HOLO VIEW // DJI AVATA"
+        right.findViewWithTag<Button>("holoSwitch")?.text = if (neo) "Show Avata" else "Show Neo"
+    }
+
+    private fun switchHoloDrone() {
+        renderer.holoDrone = if (renderer.holoDrone == "neo") "avata" else "neo"
+        prefs.edit().putString("holoDrone", renderer.holoDrone).apply()
+        updateHoloLabels()
+    }
+
+    /** One finger: rotate the hologram. Two fingers: zoom. */
+    private val holoTouch = object : View.OnTouchListener {
+        private var lastX = 0f; private var lastY = 0f; private var pinch = 0f
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; renderer.holoDragging = true }
+                MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) pinch = spread(e)
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount >= 2) {
+                        val d = spread(e)
+                        if (pinch > 0f && d > 0f) renderer.holoDist = (renderer.holoDist * pinch / d).coerceIn(4f, 12f)
+                        pinch = d
+                    } else {
+                        renderer.holoYaw -= (e.x - lastX) * 0.01f
+                        renderer.holoPitch = (renderer.holoPitch + (e.y - lastY) * 0.008f).coerceIn(-0.15f, 1.2f)
+                    }
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { renderer.holoDragging = false; pinch = 0f }
+                MotionEvent.ACTION_POINTER_UP -> { pinch = 0f; val k = if (e.actionIndex == 0) 1 else 0; lastX = e.getX(k); lastY = e.getY(k) }
+            }
+            return true
+        }
+        private fun spread(e: MotionEvent) = kotlin.math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+    }
+
+    /** Settings: theme, effects level, sound volume and mute. */
+    private fun showSettings() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(Palette.text); typeface = Typeface.DEFAULT_BOLD; setPadding(0, (10 * dp).toInt(), 0, 0) }
+        fun group(options: List<String>, selected: Int, onPick: (Int) -> Unit) = android.widget.RadioGroup(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            options.forEachIndexed { i, o -> addView(android.widget.RadioButton(this@MainActivity).apply { text = o; id = 100 + i; setTextColor(Palette.text) }) }
+            check(100 + selected)
+            setOnCheckedChangeListener { _, id -> sound.play(SoundEvent.BUTTON); onPick(id - 100) }
+        }
+        val themeNow = when (prefs.getString("theme", "system")) { "light" -> 1; "dark" -> 2; else -> 0 }
+        col.addView(label("Theme"))
+        col.addView(group(listOf("Follow phone", "☀️ Light", "🌙 Dark"), themeNow) { i ->
+            prefs.edit().putString("theme", listOf("system", "light", "dark")[i]).apply()
+            ui.postDelayed({ recreate() }, 150)
+        })
+        col.addView(label("Effects"))
+        col.addView(group(listOf("Full", "Lite", "Off"), when (Fx.level) { Fx.FULL -> 0; Fx.LITE -> 1; else -> 2 }) { i ->
+            Fx.level = listOf(Fx.FULL, Fx.LITE, Fx.OFF)[i]; Fx.save(this)
+        })
+        col.addView(TextView(this).apply {
+            text = "Lite: no flicker or auto-spin. Off: plain look, no start animation."; textSize = 12f; setTextColor(Palette.subText)
+        })
+        col.addView(label("Sound volume"))
+        col.addView(android.widget.SeekBar(this).apply {
+            max = 100; progress = (Fx.volume * 100).toInt()
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) { if (fromUser) { Fx.volume = p / 100f; Fx.save(this@MainActivity) } }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { sound.play(SoundEvent.BUTTON) }
+            })
+        })
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "Mute all sounds"; isChecked = Fx.muted; setTextColor(Palette.text)
+            setOnCheckedChangeListener { _, on -> Fx.muted = on; Fx.save(this@MainActivity) }
+        })
+        dialog().setTitle("Settings").setView(android.widget.ScrollView(this).apply { addView(col) })
+            .setPositiveButton("Done", null).show()
     }
 
     private fun showTitle(show: Boolean) {
         title.visibility = if (show) View.VISIBLE else View.GONE
+        renderer.titleMode = show       // the title hologram replaces the flight while the menu is open
+        sound.play(SoundEvent.WHOOSH)
         if (!show) sound.play(SoundEvent.START)
+    }
+
+    /** Camera view is remembered per level; the two holo levels start behind the drone like the website. */
+    private fun viewPref(s: Scenario) =
+        prefs.getBoolean("view_${s.name}", s == Scenario.HOLO_GAPS || s == Scenario.HOLO_CHASE)
+
+    private fun toggleView() {
+        renderer.thirdPerson = !renderer.thirdPerson
+        prefs.edit().putBoolean("view_${renderer.requestedScenario.name}", renderer.thirdPerson).apply()
+        updateViewButton()
+    }
+
+    private fun updateViewButton() { viewBtn.text = if (renderer.thirdPerson) "View: Behind" else "View: FPV" }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            val i = ev.actionIndex
+            fxLayer.tap(ev.getX(i), ev.getY(i))
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     // ------------------------------------------------------------------ actions
@@ -225,7 +380,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         if (usb.isConnected) { usb.close(); updateUsbButton(); hud.message("USB disconnected"); return }
         if (usb.autoConnect()) return
         val devices = usb.listDevices()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, Palette.dialogTheme)
             .setTitle("Pick the controller")
             .setItems(devices.map { usb.describe(it) }.toTypedArray()) { _, which -> usb.connect(devices[which]) }
             .setNegativeButton("Cancel", null)
@@ -235,7 +390,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private fun updateUsbButton() {
         if (RemoteInput.active) {
             usbBtn.text = "Phone ✓ ${RemoteInput.hz} Hz"
-            usbBtn.setTextColor(Color.rgb(120, 255, 150))
+            usbBtn.setTextColor(Palette.good)
             return
         }
         val active = ControllerState.usbActive
@@ -244,7 +399,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             usb.isConnected -> "USB open · no data"
             else -> "USB: off · Connect OTG"
         }
-        usbBtn.setTextColor(if (active) Color.rgb(120, 255, 150) else Color.WHITE)
+        usbBtn.setTextColor(if (active) Palette.good else Palette.text)
     }
 
     private fun cycleTier() {
@@ -327,14 +482,15 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     }
 
     // ------------------------------------------------------------------ dialogs
-    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    private fun dialog() = AlertDialog.Builder(this, Palette.dialogTheme)
 
     private fun showCredits() {
         dialog().setTitle("Credits")
             .setMessage(
-                "FPV Motion Sim  v${BuildConfig.VERSION_NAME}\n\n" +
+                "Gabriel FPV Sim  v${BuildConfig.VERSION_NAME}\n\n" +
                     "Created by Mark Dave\n\n" +
                     "Concept, scenarios and flight practice design: Mark Dave\n" +
+                    "DJI Neo and Avata 3D scans and holo levels: GabrielFPV portfolio\n" +
                     "Built with Kotlin and OpenGL ES 3.0\n" +
                     "QR codes: ZXing (Apache License 2.0)\n\n" +
                     "Not affiliated with or endorsed by DJI."
@@ -347,13 +503,13 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, (10 * dp).toInt(), 0, 0) }
         col.addView(ImageView(this).apply { setImageBitmap(QrUtil.bitmap(url, 600)) }, LinearLayout.LayoutParams((220 * dp).toInt(), (220 * dp).toInt()))
         col.addView(TextView(this).apply {
-            text = "Scan to download the latest FPV Motion Sim\n$url"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY)
+            text = "Scan to download the latest Gabriel FPV Sim\n$url"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Palette.subText)
             setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), 0)
         })
-        dialog().setTitle("Share FPV Motion Sim").setView(col)
+        dialog().setTitle("Share Gabriel FPV Sim").setView(col)
             .setPositiveButton("Share link") { _, _ ->
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "FPV Motion Sim by Mark Dave: $url")
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Gabriel FPV Sim by Mark Dave: $url")
                 }, "Share"))
             }
             .setNegativeButton("Close", null).show()
@@ -365,7 +521,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             .setMessage(
                 "Fly with a second phone as the controller (no internet needed).\n\n" +
                     "1. Put both phones on the same Wi-Fi, or connect one to the other's hotspot.\n" +
-                    "2. Open FPV Motion Sim on the second phone → Phone Controller → This phone is the controller.\n" +
+                    "2. Open Gabriel FPV Sim on the second phone → Phone Controller → This phone is the controller.\n" +
                     "3. Keep this phone on the simulator. It connects by itself.\n\n" +
                     "If it doesn't find this phone, type this IP on the controller: $ips"
             )
@@ -430,7 +586,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         val refreshers = ArrayList<() -> Unit>()
         for (e in SoundEvent.values()) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            val label = TextView(this).apply { setTextColor(Color.WHITE); textSize = 13f; width = (170 * dp).toInt() }
+            val label = TextView(this).apply { setTextColor(Palette.text); textSize = 13f; width = (170 * dp).toInt() }
             val rec = button("") { toggleSoundRecording(e) }
             row.addView(label); row.addView(rec)
             row.addView(button("▶ Play") { sound.play(e) })
@@ -490,7 +646,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             hud.recording = recording
             if (recording) hud.recordStartMs = System.currentTimeMillis()
             recBtn.text = if (recording) "■ STOP" else "● REC"
-            recBtn.setTextColor(if (recording) Color.rgb(255, 90, 90) else Color.WHITE)
+            recBtn.setTextColor(if (recording) Palette.bad else Palette.text)
             sound.play(SoundEvent.REC)
             message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         }

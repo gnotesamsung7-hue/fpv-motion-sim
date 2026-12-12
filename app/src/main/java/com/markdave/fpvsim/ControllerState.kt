@@ -25,6 +25,7 @@ object Telemetry {
     @Volatile var streak = 0
     @Volatile var bestStreak = 0
     @Volatile var fps = 0
+    @Volatile var targetM = 99f      // distance to the nearest chase target (cars), 99 = none
 }
 
 /** Byte offsets, scales and IMU zero point for the HID packet. Saved in SharedPreferences. */

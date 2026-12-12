@@ -1,4 +1,4 @@
-# Art prompts – FPV Motion Sim
+# Art prompts – Gabriel FPV Sim
 
 The 3D worlds are drawn in code, so only these three images have a slot. Generate them with any image
 generator, save with the exact file name and size, and put them in the listed folder.
@@ -18,8 +18,8 @@ generator, save with the exact file name and size, and put them in the listed fo
 > amber body, centered, front-facing, on a transparent background, icon-ready silhouette + style line
 
 ## 2. Title screen background
-- File: `title_bg.jpg` – 1920 × 1080 px
-- Folder: `app/src/main/assets/` (create the folder). The app picks it up automatically and darkens it so the buttons stay readable.
+- File: `title_bg.jpg` – 1080 × 1080 px
+- Folder: `app/src/main/assets/`. The app shows it faintly behind the menu on the left (the hologram stays on the right).
 
 > Wide cinematic establishing shot of a low-poly cliffside wedding venue at golden hour, floral arch and
 > rows of white chairs, string lights, a small FPV drone flying low through the arch toward the camera,

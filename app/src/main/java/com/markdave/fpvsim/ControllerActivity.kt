@@ -82,13 +82,15 @@ class ControllerActivity : Activity(), SensorEventListener {
     private val thrust get() = (cruise + pad.trigger).coerceIn(-1f, 1f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Palette.load(this)
+        setTheme(Palette.activityTheme)
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(8, 12, 20))
+            setBackgroundColor(Palette.bg)
             setPadding((12 * dp).toInt(), (24 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
         }
         pad = PadView(this)
@@ -99,10 +101,10 @@ class ControllerActivity : Activity(), SensorEventListener {
         row.addView(button("Reset drone") { resetCounter = (resetCounter + 1) and 0x7F })
         row.addView(button("Type sim IP") { askIp() })
         col.addView(row)
-        status = TextView(this).apply { textSize = 13f; setTextColor(Color.WHITE); setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt()) }
+        status = TextView(this).apply { textSize = 13f; setTextColor(Palette.text); setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt()) }
         col.addView(status)
         col.addView(TextView(this).apply {
-            textSize = 12f; setTextColor(Color.LTGRAY)
+            textSize = 12f; setTextColor(Palette.subText)
             text = "Right hand, phone upright, screen facing right, back in your palm (like the Motion 3 grip).\n" +
                 "Tilt wrist forward = dive · tip the top right = bank & turn.\n" +
                 "Cruise control: Vol+ = 10% faster · Vol− = 10% slower (below 0 = backward) · Stop = 0.\n" +
@@ -115,8 +117,8 @@ class ControllerActivity : Activity(), SensorEventListener {
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; textSize = 12f; isAllCaps = false; setTextColor(Color.WHITE)
-        background = GradientDrawable().apply { setColor(Color.rgb(28, 40, 58)); cornerRadius = 8 * dp }
+        text = label; textSize = 12f; isAllCaps = false; setTextColor(Palette.text)
+        background = GradientDrawable().apply { setColor(Palette.button); cornerRadius = 8 * dp; setStroke((1 * dp).toInt(), Palette.buttonStroke) }
         minWidth = 0; minimumWidth = 0
         setPadding((8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() }
@@ -254,9 +256,9 @@ class ControllerActivity : Activity(), SensorEventListener {
             status.text = when {
                 connected -> "✓ Connected to simulator ${simAddr?.hostAddress}"
                 manualIp != null -> "Sending to ${manualIp?.hostAddress} (no reply yet)"
-                else -> "Searching for the simulator phone… Same Wi-Fi or hotspot, and FPV Motion Sim open on it."
+                else -> "Searching for the simulator phone… Same Wi-Fi or hotspot, and Gabriel FPV Sim open on it."
             }
-            status.setTextColor(if (connected) Color.rgb(120, 255, 150) else Color.rgb(255, 200, 80))
+            status.setTextColor(if (connected) Palette.good else Palette.amber)
             pad.pitch = pitchDeg; pad.roll = rollDeg; pad.thrust = thrust; pad.cruise = cruise
             pad.invalidate()
             ui.postDelayed(this, 100)
@@ -275,8 +277,8 @@ class ControllerActivity : Activity(), SensorEventListener {
 
         private val dp = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = Color.argb(160, 255, 255, 255) }
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 15 * dp }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = withAlpha(Palette.text, 160) }
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.text; textSize = 15 * dp }
         private var joyPointer = -1
         private var trigPointer = -1
         private var trigStartY = 0f
@@ -331,17 +333,17 @@ class ControllerActivity : Activity(), SensorEventListener {
             // Tilt read-out
             c.drawText("PITCH %+4.0f°   ROLL %+4.0f°   THRUST %+4.0f%%".format(pitch, roll, thrust * 100), 12 * dp, 26 * dp, text)
             // Joystick
-            fill.color = Color.argb(45, 255, 255, 255)
+            fill.color = withAlpha(Palette.text, 40)
             c.drawCircle(joyCx, joyCy, joyR, fill); c.drawCircle(joyCx, joyCy, joyR, stroke)
-            fill.color = Color.argb(170, 56, 217, 245)
+            fill.color = withAlpha(Palette.accent, 170)
             c.drawCircle(joyCx + joyX * joyR, joyCy - joyY * joyR, joyR * 0.33f, fill)
             c.drawText("ALT / SLIDE", joyCx - 45 * dp, joyCy - joyR - 10 * dp, text)
             // Trigger
-            fill.color = Color.argb(45, 255, 255, 255)
+            fill.color = withAlpha(Palette.text, 40)
             c.drawRoundRect(trigLeft, trigTop, trigRight, trigBottom, 14 * dp, 14 * dp, fill)
             c.drawRoundRect(trigLeft, trigTop, trigRight, trigBottom, 14 * dp, 14 * dp, stroke)
             val top = trigBottom - trigger * (trigBottom - trigTop)
-            fill.color = Color.argb(200, 255, 176, 32)
+            fill.color = withAlpha(Palette.amber, 200)
             c.drawRoundRect(trigLeft, top, trigRight, trigBottom, 14 * dp, 14 * dp, fill)
             c.drawText("CRUISE %+4.0f%%  (Vol+ / Vol−)".format(cruise * 100), 12 * dp, 50 * dp, text)
             c.drawText("TRIGGER = boost", trigLeft, trigTop - 10 * dp, text)
@@ -349,3 +351,5 @@ class ControllerActivity : Activity(), SensorEventListener {
         }
     }
 }
+
+private fun withAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))

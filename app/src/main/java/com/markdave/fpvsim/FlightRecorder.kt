@@ -21,7 +21,7 @@ import java.util.Locale
 /**
  * Records the clean FPV camera feed (3D view, no OSD) to an MP4 at 1280x720 / 30 fps.
  * The scene is rendered a second time into the MediaRecorder's input surface on the GL thread.
- * Saved to Movies/FPV Motion Sim (Android 10+) or the app's Movies folder (Android 8-9).
+ * Saved to Movies/Gabriel FPV Sim (Android 10+) or the app's Movies folder (Android 8-9).
  * All methods must be called on the GL thread.
  */
 class FlightRecorder(private val context: Context) {
@@ -65,7 +65,7 @@ class FlightRecorder(private val context: Context) {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, name)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FPV Motion Sim")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Gabriel FPV Sim")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
                 val u = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -129,7 +129,7 @@ class FlightRecorder(private val context: Context) {
         if (u != null) {
             if (ok) {
                 context.contentResolver.update(u, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-                msg = "Saved to Movies/FPV Motion Sim"
+                msg = "Saved to Movies/Gabriel FPV Sim"
             } else {
                 context.contentResolver.delete(u, null, null)
                 msg = "Recording was too short - nothing saved"

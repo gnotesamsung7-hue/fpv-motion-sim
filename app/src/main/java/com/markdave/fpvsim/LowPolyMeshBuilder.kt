@@ -264,6 +264,15 @@ class LowPolyMeshBuilder {
         if (y > 0.01f) box(cx, y - bar, cz, w + bar * 2, bar, bar, color, emit)
     }
 
+    /** Flat emissive ring on the ground plane (y), inner radius r0, outer r1. */
+    fun flatRing(r0: Float, r1: Float, color: Int, y: Float = 0f, segs: Int = 64, emit: Float = 1f) {
+        for (i in 0 until segs) {
+            val a0 = 2.0 * PI * i / segs; val a1 = 2.0 * PI * (i + 1) / segs
+            val c0 = cos(a0).toFloat(); val s0 = sin(a0).toFloat(); val c1 = cos(a1).toFloat(); val s1 = sin(a1).toFloat()
+            quad(c0 * r0, y, s0 * r0, c1 * r0, y, s1 * r0, c1 * r1, y, s1 * r1, c0 * r1, y, s0 * r1, color, emit)
+        }
+    }
+
     /** Small quad-rotor model (for the co-op friend's drone), centered at origin. */
     fun droneModel(color: Int) {
         at(0f, 0f, 0f, 45f) { box(0f, -0.02f, 0f, 0.36f, 0.04f, 0.05f, 0x222222) }

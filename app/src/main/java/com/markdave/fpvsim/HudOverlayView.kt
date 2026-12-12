@@ -37,13 +37,13 @@ class HudOverlayView(context: Context) : View(context) {
 
     private val dp = resources.displayMetrics.density
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 13 * dp; typeface = Typeface.MONOSPACE
-        setShadowLayer(3 * dp, 0f, 0f, Color.BLACK)
+        color = Palette.hudText; textSize = 13 * dp; typeface = Typeface.MONOSPACE
+        setShadowLayer(3 * dp, 0f, 0f, Palette.hudShadow)
     }
     private val big = Paint(text).apply { textSize = 22 * dp; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255); strokeWidth = 1.5f * dp; style = Paint.Style.STROKE }
     private val guide = Paint(line).apply { color = Color.argb(70, 255, 255, 255); strokeWidth = 1 * dp }
-    private val panel = Paint().apply { color = Color.argb(90, 0, 0, 0) }
+    private val panel = Paint().apply { color = Palette.hudPanel }
     private val flash = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 14 * dp }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -153,8 +153,7 @@ class HudOverlayView(context: Context) : View(context) {
 
         // Telemetry block (left)
         val tx = 12 * dp; var ty = h * 0.30f
-        c.drawRect(tx - 6 * dp, ty - 16 * dp, tx + 150 * dp, ty + 6 * 18 * dp - 8 * dp, panel)
-        val rows = arrayOf(
+        val rows = arrayListOf(
             "THR %3.0f %%".format(Telemetry.throttlePct),
             "SPD %5.1f km/h".format(Telemetry.speedKmh),
             "ALT %5.1f m".format(Telemetry.altitudeM),
@@ -162,6 +161,8 @@ class HudOverlayView(context: Context) : View(context) {
             "ROL %+5.0f°".format(Telemetry.rollDeg),
             "FPS %3d".format(Telemetry.fps),
         )
+        if (Telemetry.targetM < 90f) rows.add("CAR %5.1f m".format(Telemetry.targetM))   // chase distance
+        c.drawRect(tx - 6 * dp, ty - 16 * dp, tx + 150 * dp, ty + rows.size * 18 * dp - 8 * dp, panel)
         for (r in rows) { c.drawText(r, tx, ty, text); ty += 18 * dp }
 
         // Gaps / streak (top right, under the control bar)

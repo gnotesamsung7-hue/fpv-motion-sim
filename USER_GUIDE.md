@@ -1,0 +1,184 @@
+# Gabriel FPV Sim – User Guide
+
+## What it is
+
+Gabriel FPV Sim lets you practice FPV drone flying on your phone.
+You fly through gaps, chase cars, and film practice shots at a wedding, a house, a concert and more.
+Two holo levels use the real 3D scans of the DJI Neo and DJI Avata.
+
+## What you need
+
+- An Android phone (Android 8 or newer).
+- A second Android phone to hold as the controller. This is the best way to fly.
+- Or: fly with the sticks on the screen. No second phone needed.
+- For flying with a friend: both phones on the same Wi-Fi, or one phone's hotspot. A hotspot is one phone sharing its Wi-Fi with the other.
+
+## Getting started
+
+1. Scan the QR code on the download card with your phone camera.
+2. Tap the link. The app file downloads. (The file ends in **.apk**. That is an Android app file.)
+3. Open the file. If your phone asks, allow installs from this source.
+4. Tap **Install**, then **Open**.
+5. A short start animation plays. Tap anywhere to skip it.
+6. The menu opens. On the right, a 3D hologram of the drone spins.
+
+You will see the version number under the menu buttons.
+
+## Fly for the first time
+
+1. Tap **FLY**.
+2. The flight screen opens with the sticks on the screen.
+3. Slide the **THR** bar up to fly forward.
+4. Use the right stick to aim and turn.
+5. Use the left stick to go up, down and sideways.
+
+Tap **Menu** to go back to the menu.
+
+## Fly with a second phone as the controller
+
+1. Install the app on both phones.
+2. Put both phones on the same Wi-Fi. Or turn on the hotspot on one phone and join it with the other.
+3. On the phone you hold, tap **Phone Controller**, then **This phone is the controller**.
+4. On the other phone, tap **FLY**.
+5. Wait a few seconds. The first button at the top turns green and says **Phone ✓**.
+
+Hold the controller phone like a pistol grip:
+
+- Right hand, phone upright, screen facing right, back in your palm.
+- Hold it at your normal resting angle. Tap **Zero / Level**. The app remembers it.
+- Tilt your wrist forward to dive. Tilt it back to climb.
+- Tip the top of the phone left or right to turn.
+- Press **Volume +** to go 10% faster. Press **Volume −** to go 10% slower.
+- Below 0% you fly backward.
+- The speed stays until you change it. Tap **Stop** to stop.
+- Your thumb moves the small stick at the top: up, down and sideways.
+- Slide up on the **TRIGGER** bar for a quick boost.
+- Tap **Reset drone** to go back to the start.
+
+If it keeps saying "Searching…", tap **Type sim IP**.
+Type the number shown on the other phone under **Menu → Phone Controller**.
+
+## Pick a level
+
+Tap the level name at the top of the flight screen. A list opens.
+
+- **Gaps**: fly through wall slits, under tables, through shelves, trees and moving gates.
+- **Car Chase**: follow two sports cars on a mountain road.
+- **Wedding**, **Real Estate**, **Concert**, **Skatepark**, **Resort**: practice smooth shots at events.
+- **Arena**: glowing racing gates and towers.
+- **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
+- **Holo Drift Chase (Avata)**: chase two neon cars drifting around a track. Fly under the 5 bridges.
+
+In **Gaps**, the **Gap** button changes the opening size: **Wide**, **Med** or **Tight**.
+In the car levels, the **Cars** button sets **Slow** or **Fast**.
+
+## Change the camera view
+
+Tap **View: FPV** or **View: Behind** at the top.
+
+- **FPV** shows what the drone's camera sees.
+- **Behind** shows your drone from behind, like a chase camera.
+
+The app remembers your choice for each level.
+The two holo levels start in **Behind** view.
+
+## Read the screen
+
+- **GAPS** counts the openings you flew through cleanly.
+- **STREAK** counts clean openings in a row. It goes back to 0 when you bump something.
+- The screen edge flashes green for a clean pass. It flashes red for a bump.
+- **PROXIMITY** appears when you are very close to something.
+- **CAR** shows how far you are from the cars in the chase levels.
+
+## Change how fast the drone reacts
+
+Tap **Rate** to switch between:
+
+- **Cine**: slow and smooth. Good for indoor shots.
+- **Normal**: in between.
+- **Sport**: fast. Good for chases.
+
+## Record a video
+
+1. Tap **● REC**. A red dot and a timer appear.
+2. Fly your shot.
+3. Tap **■ STOP**.
+
+The video is saved in your phone's Movies folder, under **Gabriel FPV Sim**.
+The video shows the camera view without the numbers on screen.
+
+## Use goggles (VR)
+
+1. Tap **VR**. The screen splits in two.
+2. Put the phone in a phone headset.
+3. Tap **Exit VR** to go back.
+
+## Look at the hologram
+
+On the menu, the drone hologram spins on the right.
+
+- Drag across it to turn it.
+- Pinch to zoom in or out.
+- Tap **Show Avata** or **Show Neo** to switch drones.
+
+## Fly with a friend
+
+1. Both phones must be on the same Wi-Fi, or one phone's hotspot.
+2. On one phone, tap **Wi-Fi Co-op**, then **Host a session**.
+3. On the other phone, tap **Wi-Fi Co-op**, then **Join**.
+4. You each see the other's drone as an orange drone.
+
+The friend's phone follows the host's level.
+
+## Record your own sounds
+
+1. Tap **Sound Studio**.
+2. Next to a sound, tap **● Record**. Allow the microphone if asked.
+3. Say or make your sound. Tap **■ Stop**.
+4. Tap **▶ Play** to hear it.
+5. Tap **Reset** to go back to the built-in sound.
+
+You can change the sounds for gaps, bumps, streaks, start, the start animation, button taps and screen changes.
+
+## Change the look and sound
+
+Tap **Settings** on the menu.
+
+- **Theme**: **Follow phone**, **☀️ Light** or **🌙 Dark**.
+- **Effects**: **Full**, **Lite** or **Off**.
+  - **Full** has the start animation, glows and a spinning hologram.
+  - **Lite** keeps things still. No flicker and no auto-spin.
+  - **Off** is plain. No start animation.
+- **Sound volume**: slide left for quieter.
+- **Mute all sounds**: tick it for silence.
+
+If your phone is set to remove animations, the app starts in **Lite**.
+
+## Share the app
+
+Tap **Share App (QR)**. A friend scans the code to download the newest version.
+Tap **Share link** to send it in a message.
+
+## Tips
+
+- Start in **Cine** and **Wide** gaps. Move up when it feels easy.
+- In the chase levels, try to keep the **CAR** distance between 5 and 10 m.
+- Tap **Zero / Level** again whenever the drone drifts while you hold still.
+- Use **Behind** view to learn the lines. Then switch to **FPV**.
+- Tap **Reset Position** to start a level again.
+
+## If something goes wrong
+
+- If the app won't install, delete the old version first, then install again.
+- If your phone blocks the install, allow installs from your browser or Files app.
+- If the phones can't connect, check they are on the same Wi-Fi or hotspot.
+- If they still can't connect, tap **Type sim IP** and type the number shown.
+- If there is no sound, open **Settings** and untick **Mute all sounds**. Check the volume slider too.
+- If the microphone won't record, allow the microphone in the phone's settings for this app.
+- If the drone drifts on its own, hold the controller phone still and tap **Zero / Level**.
+- If the screen feels slow, open **Settings** and choose **Lite** or **Off**.
+- If you can't skip the start animation, tap the screen once and wait one second.
+
+## Version
+
+Gabriel FPV Sim 2.0.0 – 12 December 2026

@@ -1,11 +1,15 @@
-# FPV Motion Sim
+# Gabriel FPV Sim
 
 Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over a USB OTG cable
 (or the on-screen touch sticks). Created by **Mark Dave**.
 
+**How to use the app: see the [User Guide](USER_GUIDE.md).** This README covers setup (GitHub, building, installing).
+
 Scenarios: Gap Practice (Wide / Med / Tight), Car Chase, Wedding, Real Estate one-take, Concert,
-Skatepark, Beach Resort & Marina, Gate Arena. Cine / Normal / Sport rates, VR split-screen,
-rule-of-thirds grid + horizon line + reticle, **flight recording to MP4**, Wi-Fi co-op, sound studio.
+Skatepark, Beach Resort & Marina, Gate Arena, plus **Holo Gap Run (Neo)** and **Holo Drift Chase (Avata)**
+built from the GabrielFPV portfolio's 3D scans. FPV or behind-the-drone view, Cine / Normal / Sport rates,
+VR split-screen, framing guides, flight recording to MP4, Wi-Fi co-op, sound studio, light and dark themes,
+and the FX pack (start animation, tap effects, sound effects, spinning hologram on the menu).
 
 ---
 
@@ -32,7 +36,7 @@ rule-of-thirds grid + horizon line + reticle, **flight recording to MP4**, Wi-Fi
 ## 3. Download the APK
 
 Pick any of these:
-- **Releases** (right side of the repo page) → newest **FPV Motion Sim build N** → tap `fpv-motion-sim.apk`.
+- **Releases** (right side of the repo page) → newest **Gabriel FPV Sim build N** → tap `fpv-motion-sim.apk`.
 - **Actions** → the green run → scroll to **Artifacts** → `fpv-motion-sim-apk` (a .zip with `app-debug.apk` inside).
 - **Scan the QR code** (in the app under *Share App*, or print `qr-card.html`). It always gives the newest build.
 
@@ -40,7 +44,7 @@ Pick any of these:
 
 1. Open the download on the phone and tap the APK.
 2. If Android warns about unknown apps: **Settings** → allow **Install unknown apps** for your browser or Files app → go back → **Install**.
-3. Open **FPV Motion Sim**. The title screen shows the version and the credits.
+3. Open **Gabriel FPV Sim**. The title screen shows the version and the credits.
 
 > Updating later: without a signing key (section 6), every new build has a different signature,
 > so Android says "App not installed". Uninstall the old app first. This deletes the app's saved settings
@@ -51,7 +55,7 @@ Pick any of these:
 Tested Dec 2026: the RC Motion 3 sends no trigger or motion data over USB (only a fixed 13-byte status),
 so a second phone stands in for it.
 
-1. Install FPV Motion Sim on **both** phones.
+1. Install Gabriel FPV Sim on **both** phones.
 2. Put both phones on the same Wi-Fi, **or** turn on the hotspot on one phone and connect the other to it.
 3. On the phone you'll **hold**: open the app → **Phone Controller** → **This phone is the controller**.
 4. On the phone you'll **watch**: open the app and tap **FLY**. Within a few seconds the top-left button turns
@@ -72,7 +76,7 @@ so a second phone stands in for it.
 
 1. Turn the motion controller on.
 2. Plug it into the phone with a **USB-C OTG** cable/adapter.
-3. Android asks to open FPV Motion Sim for this device → **OK** (tick "always" if offered).
+3. Android asks to open Gabriel FPV Sim for this device → **OK** (tick "always" if offered).
    Or tap **Connect OTG** in the top bar. If several USB devices are attached, pick the DJI one from the list.
 4. The button turns green: `USB ✓ 60 Hz`. The touch sticks disappear while USB data is arriving.
 
@@ -92,7 +96,9 @@ send data over USB. Tell me what the USB button and the device list show.
 ## 6. Optional: fixed signing key (updates without uninstalling)
 
 The repo is public, so the key goes in **GitHub Secrets**, never in the files.
-Ask me to generate a keystore for you, then add these four secrets:
+Ask me to generate a keystore for you. Save the file and its passwords in `Documents\Secrets\fpv-motion-sim\`
+on your personal laptop (add a line to `README.txt` there and copy the folder to your USB backup).
+Then add these four secrets:
 **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
 
 | Name | Value |
@@ -116,10 +122,13 @@ The first install with the new key also needs one uninstall of the old (debug-si
 | Altitude | Mini joystick up/down | Left stick up/down |
 | Sideways crab slide | Mini joystick left/right | Left stick left/right |
 
-Top bar: USB · Scenario · Gap tier (Gaps) / Cars Slow-Fast (Car Chase) · Rate · Zero / Calibrate ·
-Reset Position · ● REC · Grid · VR · Bytes · Menu.
+Top bar: USB · Scenario · Gap tier (Gaps) / Cars Slow-Fast (car chases) · Rate · View (FPV / Behind) ·
+Zero / Calibrate · Reset Position · ● REC · Grid · VR · Bytes · Menu.
 
-**Recording:** ● REC saves the clean camera view (no OSD) as a 1280×720 MP4 to *Movies/FPV Motion Sim*.
+Menu (title screen): FLY · Phone Controller · Wi-Fi Co-op · Sound Studio · Settings (theme, effects, volume, mute) ·
+Share App (QR) · Credits, with the Neo / Avata hologram on the right (drag to rotate, pinch to zoom).
+
+**Recording:** ● REC saves the clean camera view (no OSD) as a 1280×720 MP4 to *Movies/Gabriel FPV Sim*.
 
 **Phone controller:** see section 5. It takes priority over USB and the touch sticks.
 
@@ -127,4 +136,4 @@ Reset Position · ● REC · Grid · VR · Bytes · Menu.
 hotspot). You see each other's drone; the friend follows the host's scenario and timing.
 
 **Sound studio:** Menu → Sound Studio. Record your own voice for gap cleared, clip, streak, start,
-controller connected and recording. Reset goes back to the built-in beeps.
+controller connected, recording, the start animation, button taps and screen changes. Reset goes back to the built-in sounds.

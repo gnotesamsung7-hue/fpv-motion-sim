@@ -13,6 +13,7 @@ const val PIf = 3.1415927f
 enum class Scenario(val label: String) {
     GAPS("Gaps"), CAR_CHASE("Car Chase"), WEDDING("Wedding"), REAL_ESTATE("Real Estate"),
     CONCERT("Concert"), SKATEPARK("Skatepark"), RESORT("Resort"), ARENA("Arena"),
+    HOLO_GAPS("Holo Gap Run (Neo)"), HOLO_CHASE("Holo Drift Chase (Avata)"),
 }
 
 enum class GapTier(val label: String, val clearance: Float) {
@@ -53,12 +54,19 @@ class SceneData(
     val spawn: FloatArray,          // x, y, z, yaw(rad)
     val env: SceneEnv,
     val floorY: Float,
+    val drone: String,                    // "neo" or "avata": the scan shown in 3rd-person view
+    val targets: List<DynamicObject>,     // things to chase (cars); their distance shows on the OSD
+    val thirdPersonDefault: Boolean,
 )
 
 private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
 private val GOLDEN = SceneEnv(0x5D6FA8, 0xFFB476, 0xF2B07C, 0.0022f, floatArrayOf(-0.75f, 0.22f, -0.6f), 0xFFC488, 0x80687A)
 private val NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0120f, floatArrayOf(0.3f, 0.7f, 0.3f), 0x5866A0, 0x2E3050)
 private val NEON = SceneEnv(0x010208, 0x0B1235, 0x060A1C, 0.0100f, floatArrayOf(0.2f, 0.9f, 0.4f), 0x4A5A90, 0x262A48)
+/** GabrielFPV holo look: near-black green world, neon-green edges (same colors as the portfolio site). */
+private val HOLO = SceneEnv(0x010604, 0x06281A, 0x020A06, 0.0180f, floatArrayOf(0.4f, 0.8f, 0.5f), 0xC8F5DC, 0x2E5A46)
+private const val NEON_G = 0x3DFFB0
+private const val NEON_FILL = 0x0D4A2E
 
 /** Builds geometry + colliders + gaps together so they always match. */
 private class Kit {
@@ -184,10 +192,69 @@ private class Kit {
         }
     }
 
-    fun finish(s: Scenario, spawn: FloatArray, env: SceneEnv): SceneData {
+    /** Neon edges of a box (12 bars) into builder [b]; (cx, cy, cz) is the box center. */
+    fun bars(b: LowPolyMeshBuilder, w: Float, h: Float, d: Float, cx: Float, cy: Float, cz: Float, t: Float, color: Int) {
+        for (sa in floatArrayOf(-1f, 1f)) for (sb in floatArrayOf(-1f, 1f)) {
+            b.box(cx, cy + sa * h / 2 - t / 2, cz + sb * d / 2, w + t, t, t, color, 1f)
+            b.box(cx + sa * w / 2, cy - h / 2 - t / 2, cz + sb * d / 2, t, h + t, t, color, 1f)
+            b.box(cx + sa * w / 2, cy + sb * h / 2 - t / 2, cz, t, t, d + t, color, 1f)
+        }
+    }
+
+    /** Holo block: dark green fill, thin neon core edges, soft wide glow edges. (cx, y0, cz) = bottom center. */
+    fun neonBlock(cx: Float, y0: Float, cz: Float, w: Float, h: Float, d: Float, collide: Boolean = true) {
+        m.box(cx, y0, cz, w, h, d, NEON_FILL)
+        bars(m, w, h, d, cx, y0 + h / 2, cz, 0.05f, NEON_G)
+        bars(g, w, h, d, cx, y0 + h / 2, cz, 0.2f, NEON_G)
+        if (collide) colliders.add(Aabb.of(cx, y0, cz, w, h, d))
+    }
+
+    /** Neon ring in the XY plane (a ring gate), with colliders along the tube. */
+    fun neonRing(cx: Float, cy: Float, cz: Float, r: Float, segs: Int = 28) {
+        for (i in 0 until segs) {
+            val a0 = 2 * PIf * i / segs; val a1 = 2 * PIf * (i + 1) / segs
+            for ((b, t, e) in listOf(Triple(m, 0.05f, 1f), Triple(g, 0.16f, 1f))) {
+                val x0 = cx + cos(a0) * r; val y0 = cy + sin(a0) * r; val x1 = cx + cos(a1) * r; val y1 = cy + sin(a1) * r
+                b.quad(x0, y0 - t, cz, x1, y1 - t, cz, x1, y1 + t, cz, x0, y0 + t, cz, NEON_G, e)
+                b.quad(x0 - t, y0, cz, x1 - t, y1, cz, x1 + t, y1, cz, x0 + t, y0, cz, NEON_G, e)
+            }
+            val mx = cx + cos((a0 + a1) / 2) * r; val my = cy + sin((a0 + a1) / 2) * r
+            col(mx - 0.15f, my - 0.15f, cz - 0.1f, mx + 0.15f, my + 0.15f, cz + 0.1f)
+        }
+    }
+
+    /** Emissive floor grid lines every [step] meters. */
+    fun neonGrid(x0: Float, z0: Float, x1: Float, z1: Float, step: Float, color: Int) {
+        var x = x0
+        while (x <= x1) { m.ground(x - 0.03f, z0, x + 0.03f, z1, 0.005f, color, 0.8f); x += step }
+        var z = z0
+        while (z <= z1) { m.ground(x0, z - 0.03f, x1, z + 0.03f, 0.005f, color, 0.8f); z += step }
+    }
+
+    /** "Data wall": rows of glowing code-like dashes on a vertical plane facing +Z (seeded, so it never changes). */
+    fun dataWall(cx: Float, cz: Float, yaw: Float, w: Float, h: Float, y0: Float, seed: Int) {
+        val rnd = java.util.Random(seed.toLong())
+        m.at(cx, 0f, cz, yaw) {
+            m.quad(-w / 2, y0, -0.05f, w / 2, y0, -0.05f, w / 2, y0 + h, -0.05f, -w / 2, y0 + h, -0.05f, 0x020A06, 1f)
+            var y = y0 + 0.6f
+            while (y < y0 + h - 0.4f) {
+                var x = -w / 2 + rnd.nextFloat() * 6f
+                while (x < w / 2 - 2f) {
+                    val len = 0.4f + rnd.nextFloat() * 2.2f
+                    val bright = if (rnd.nextFloat() < 0.25f) 0x3DFFB0 else 0x1E8C5E
+                    m.quad(x, y, 0f, x + len, y, 0f, x + len, y + 0.22f, 0f, x, y + 0.22f, 0f, bright, 1f)
+                    x += len + 0.3f + rnd.nextFloat() * (if (rnd.nextFloat() < 0.15f) 4f else 0.8f)
+                }
+                y += 0.55f
+            }
+        }
+    }
+
+    fun finish(s: Scenario, spawn: FloatArray, env: SceneEnv, drone: String = "neo",
+               targets: List<DynamicObject> = emptyList(), thirdPersonDefault: Boolean = false): SceneData {
         val all = ArrayList<Aabb>(colliders)
         dyn.forEach { d -> d.collider?.let { all.add(it) } }
-        return SceneData(s, m.toArray(), g.toArray(), all, gaps, dyn, spawn, env, floorY)
+        return SceneData(s, m.toArray(), g.toArray(), all, gaps, dyn, spawn, env, floorY, drone, targets, thirdPersonDefault)
     }
 }
 
@@ -247,6 +314,8 @@ object Scenarios {
         Scenario.SKATEPARK -> skatepark()
         Scenario.RESORT -> resort()
         Scenario.ARENA -> arena()
+        Scenario.HOLO_GAPS -> holoGapRun()
+        Scenario.HOLO_CHASE -> holoDriftChase()
     }
 
     // ------------------------------------------------------------------ Gap practice course
@@ -444,7 +513,7 @@ object Scenarios {
             }
         }
         road.at(15f, p)
-        return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), DAY)
+        return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), DAY, drone = "avata", targets = k.dyn.toList())
     }
 
     // ------------------------------------------------------------------ Outdoor wedding (cliffside garden)
@@ -939,5 +1008,163 @@ object Scenarios {
         }
         k.scenery(200f, 51, 10, rock = 0x0F1420, green = 0x121828)
         return k.finish(Scenario.ARENA, floatArrayOf(0f, 1.5f, 8f, 0f), NEON)
+    }
+    // ------------------------------------------------------------------ Holo Gap Run (DJI Neo), from the GabrielFPV portfolio
+    /** 30 gates, 11 m apart: a block wall with one window, or a neon ring. Every 10 gates the windows get tighter. */
+    private fun holoGapRun(): SceneData {
+        val k = Kit(); val m = k.m
+        val rnd = java.util.Random(7)
+        fun r(a: Float, b: Float) = a + rnd.nextFloat() * (b - a)
+        val space = 11f; val count = 30; val z0 = -16f
+        val endZ = z0 - (count - 1) * space - 24f
+        m.ground(-60f, endZ - 60f, 60f, 40f, 0f, 0x020A06)
+        k.neonGrid(-40f, endZ - 20f, 40f, 30f, 2f, 0x0F5A3A)
+        k.dataWall(0f, endZ - 50f, 0f, 150f, 52f, -8f, 11)
+        k.dataWall(0f, 45f, 180f, 150f, 52f, -8f, 12)
+        // start pad
+        k.neonRing(0f, 2.2f, 2f, 1.6f)
+        k.gap(-1.1f, 1.1f, 1.6f, 1.1f, 3.3f, 2.4f, "Start", 2)
+
+        var lastX = 0f; var lastY = 2.2f
+        for (i in 0 until count) {
+            val level = i / 10 + 1
+            val z = z0 - i * space
+            val gx = (lastX + r(-2.6f, 2.6f)).coerceIn(-3.2f, 3.2f)
+            val gy = (lastY + r(-1.4f, 1.4f)).coerceIn(1.3f, 3.6f)
+            lastX = gx; lastY = gy
+            val label = "L$level · Gap %02d".format(i + 1)
+            if (rnd.nextFloat() < 0.3f) {
+                val rr = floatArrayOf(1.25f, 1.0f, 0.8f)[level - 1]
+                k.neonRing(gx, gy, z, rr)
+                if (gy - rr > 0.1f) k.neonBlock(gx, 0f, z, 0.5f, gy - rr - 0.15f, 0.5f)
+                val h = rr * 0.66f
+                k.gap(gx - h, gy - h, z - 0.4f, gx + h, gy + h, z + 0.4f, label, 2)
+            } else {
+                val gw = floatArrayOf(2.3f, 1.9f, 1.5f)[level - 1]
+                val gh = floatArrayOf(1.6f, 1.3f, 1.05f)[level - 1]
+                val d = 1.1f
+                val left = gx - gw / 2; val right = gx + gw / 2; val bot = gy - gh / 2; val top = gy + gh / 2
+                val hTop = top + r(0.8f, 2.2f)
+                var x = -7.5f
+                while (x < left - 0.05f) { val w = min(r(1.4f, 2.6f), left - x); k.neonBlock(x + w / 2, 0f, z, w, hTop + r(-0.6f, 1.2f), d); x += w }
+                x = right
+                while (x < 7.45f) { val w = min(r(1.4f, 2.6f), 7.5f - x); k.neonBlock(x + w / 2, 0f, z, w, hTop + r(-0.6f, 1.2f), d); x += w }
+                if (bot > 0.05f) k.neonBlock(gx, 0f, z, gw, bot, d)
+                k.neonBlock(gx, top, z, gw, hTop - top, d)
+                k.gap(left, bot, z - d / 2 - 0.3f, right, top, z + d / 2 + 0.3f, label, 2)
+            }
+            for (side in floatArrayOf(-1f, 1f)) if (rnd.nextFloat() < 0.8f) {
+                k.neonBlock(side * r(10f, 16f), 0f, z + r(-4f, 4f), r(1.5f, 3f), r(2f, 9f), r(1.5f, 3f))
+            }
+        }
+        // finish ring
+        val fz = z0 - count * space
+        k.neonRing(0f, 2.6f, fz, 2.2f)
+        k.gap(-1.5f, 1.1f, fz - 0.4f, 1.5f, 4.1f, fz + 0.4f, "Finish · course clear", 2)
+        return k.finish(Scenario.HOLO_GAPS, floatArrayOf(0f, 2.2f, 7f, 0f), HOLO, drone = "neo", thirdPersonDefault = true)
+    }
+
+    // ------------------------------------------------------------------ Holo Drift Chase (DJI Avata), from the GabrielFPV portfolio
+    private fun holoDriftChase(): SceneData {
+        val k = Kit(); val m = k.m
+        val rnd = java.util.Random(5)
+        val ctrl = listOf(
+            0f to 0f, 38f to -6f, 62f to -34f, 52f to -66f, 20f to -70f, 4f to -48f, -14f to -40f,
+            -46f to -62f, -70f to -40f, -62f to -4f, -30f to 10f,
+        ).map { floatArrayOf(it.first, it.second) }
+        val road = RoadSpline(ctrl, 1200)
+        val n = road.samples; val step = road.length / n
+        val rw = 11f
+        m.ground(-200f, -220f, 200f, 160f, 0f, 0x020A06)
+        k.neonGrid(-170f, -190f, 160f, 130f, 4f, 0x0C4A30)
+        val p = FloatArray(4); val q = FloatArray(4)
+        // signed curvature (+ = turning left), from the tangent change over 12 m
+        fun curv(s: Float): Float {
+            road.at(s - 6f, p); val ax = p[2]; val az = p[3]
+            road.at(s + 6f, p); val bx = p[2]; val bz = p[3]
+            return -(ax * bz - az * bx) / 12f
+        }
+        for (i in 0 until n) {
+            road.at(i * step, p); road.at((i + 1) * step, q)
+            val nx = -p[3]; val nz = p[2]; val nx2 = -q[3]; val nz2 = q[2]
+            m.quad(p[0] - nx * rw / 2, 0.01f, p[1] - nz * rw / 2, p[0] + nx * rw / 2, 0.01f, p[1] + nz * rw / 2,
+                q[0] + nx2 * rw / 2, 0.01f, q[1] + nz2 * rw / 2, q[0] - nx2 * rw / 2, 0.01f, q[1] - nz2 * rw / 2, 0x0A3A24, 0.35f)
+            for (side in floatArrayOf(-1f, 1f)) {
+                val o = side * rw / 2
+                for ((b, w) in listOf(m to 0.07f, k.g to 0.45f)) {
+                    b.quad(p[0] + nx * (o - w), 0.03f, p[1] + nz * (o - w), p[0] + nx * (o + w), 0.03f, p[1] + nz * (o + w),
+                        q[0] + nx2 * (o + w), 0.03f, q[1] + nz2 * (o + w), q[0] - nx2 * (-o + w), 0.03f, q[1] - nz2 * (-o + w), NEON_G, 1f)
+                }
+            }
+            // tyre walls on the outside of the bends
+            if (i % 33 == 0) {
+                val c = curv(i * step)
+                if (abs(c) > 0.035f) {
+                    val o = -Math.signum(c) * (rw / 2 + 1.6f)
+                    k.neonBlock(p[0] + nx * o, 0f, p[1] + nz * o, 1.4f, 0.9f, 1.4f)
+                }
+            }
+        }
+        // towers around the course and the data wall ring
+        for (i in 0 until 26) {
+            val a = i / 26f * 2 * PIf; val rr = 95f + rnd.nextFloat() * 40f; val h = 4f + rnd.nextFloat() * 16f
+            k.neonBlock(-4f + cos(a) * rr, 0f, -30f + sin(a) * rr, 4f + rnd.nextFloat() * 6f, h, 4f + rnd.nextFloat() * 6f)
+        }
+        for (i in 0 until 12) {
+            val a = i / 12f * 2 * PIf
+            k.dataWall(-4f + cos(a) * 175f, -30f + sin(a) * 175f, 90f - Math.toDegrees(a.toDouble()).toFloat(), 88f, 44f, 0f, 30 + i)
+        }
+        // overhead gantries to fly under (they count as gaps)
+        for ((gi, f) in floatArrayOf(0.12f, 0.33f, 0.55f, 0.74f, 0.9f).withIndex()) {
+            road.at(road.length * f, p)
+            val nx = -p[3]; val nz = p[2]
+            for (side in floatArrayOf(-1f, 1f)) k.neonBlock(p[0] + nx * side * 6.6f, 0f, p[1] + nz * side * 6.6f, 0.8f, 6.2f, 0.8f)
+            val yawDeg = Math.toDegrees(atan2(-nz, nx).toDouble()).toFloat()
+            m.at(p[0], 5.6f, p[1], yawDeg) { m.box(0f, 0f, 0f, 14f, 0.6f, 0.8f, NEON_FILL) }
+            k.g.at(p[0], 5.55f, p[1], yawDeg) { k.g.box(0f, 0f, 0f, 14.2f, 0.7f, 1f, NEON_G, 1f) }
+            val ex = abs(nx) * 7f + abs(nz) * 0.5f; val ez = abs(nz) * 7f + abs(nx) * 0.5f
+            k.col(p[0] - ex, 5.6f, p[1] - ez, p[0] + ex, 6.2f, p[1] + ez)
+            val axis = if (abs(p[2]) > abs(p[3])) 0 else 2
+            val hx = if (axis == 0) 1.2f else 5.5f; val hz = if (axis == 0) 5.5f else 1.2f
+            k.gap(p[0] - hx, 0f, p[1] - hz, p[0] + hx, 5.5f, p[1] + hz, "Gantry ${gi + 1}", axis)
+        }
+        // two neon cars drifting through the bends (slip angle grows with the bend, lead car sets the pace)
+        val carBuild: LowPolyMeshBuilder.() -> Unit = {
+            fun part(w: Float, h: Float, d: Float, x: Float, y: Float, z: Float) {
+                box(x, y - h / 2, z, w, h, d, NEON_FILL)
+                k.bars(this, w, h, d, x, y, z, 0.05f, NEON_G)
+            }
+            part(1.9f, 0.55f, 4.4f, 0f, 0.62f, 0f); part(1.55f, 0.5f, 2.1f, 0f, 1.13f, 0.3f); part(1.9f, 0.12f, 0.5f, 0f, 1.0f, 2.1f)
+            for (x in floatArrayOf(-0.86f, 0.86f)) for (z in floatArrayOf(-1.4f, 1.35f)) prism(x, 0.05f, z, 0.33f, 0.58f, 8, 0x0A2A1C, emit = 0f)
+            for (x in floatArrayOf(-0.7f, 0.7f)) box(x, 0.68f, 2.22f, 0.4f, 0.14f, 0.06f, 0xFF3355, emit = 1f)
+            for (x in floatArrayOf(-0.6f, 0.6f)) box(x, 0.55f, -2.21f, 0.4f, 0.12f, 0.04f, 0xE8FFF4, emit = 1f)
+        }
+        val vmax = 25f; val vmin = 13f
+        var s0 = 40f; var lastT = -1f
+        val beta = FloatArray(2)
+        val tmp = FloatArray(4)
+        val cars = ArrayList<DynamicObject>()
+        for (nCar in 0..1) {
+            k.dynamic(collider = true, build = carBuild) { t, pose, col ->
+                if (nCar == 0) {   // the lead car advances the shared pace once per frame
+                    val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                    lastT = t
+                    val k0 = abs(curv(s0 + 6f))
+                    s0 += (vmax - (vmax - vmin) * min(1f, k0 / 0.07f)) * dt
+                }
+                val s = s0 - nCar * 8.5f
+                road.at(s, tmp)
+                val want = (curv(s) * 11f).coerceIn(-0.75f, 0.75f)
+                beta[nCar] += (want - beta[nCar]) * 0.06f
+                val wide = -beta[nCar] * 1.6f + (if (nCar == 1) 0.6f * Math.signum(beta[nCar]) else 0f)
+                pose.x = tmp[0] - tmp[3] * wide; pose.z = tmp[1] + tmp[2] * wide
+                pose.yaw = Math.toDegrees((atan2(-tmp[2], -tmp[3]) + beta[nCar]).toDouble()).toFloat()
+                col!!.set(pose.x - 1.6f, 0f, pose.z - 1.6f, pose.x + 1.6f, 1.3f, pose.z + 1.6f)
+            }
+            cars.add(k.dyn.last())
+        }
+        road.at(18f, p)
+        return k.finish(Scenario.HOLO_CHASE, floatArrayOf(p[0], 2.6f, p[1], atan2(p[2], -p[3])), HOLO,
+            drone = "avata", targets = cars, thirdPersonDefault = true)
     }
 }

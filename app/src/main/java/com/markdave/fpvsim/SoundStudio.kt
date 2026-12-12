@@ -15,6 +15,7 @@ import kotlin.math.sin
 enum class SoundEvent(val label: String) {
     GAP_CLEAR("Gap cleared"), CLIP("Clip / bump"), STREAK("Streak x5"),
     START("Start / reset"), CONNECT("Controller connected"), REC("Recording start/stop"),
+    BOOT("Boot sound"), BUTTON("Button tap"), WHOOSH("Screen change"),
 }
 
 /**
@@ -33,12 +34,13 @@ class SoundStudio(private val context: Context) {
     fun hasCustom(e: SoundEvent) = file(e).let { it.exists() && it.length() > 0 }
 
     fun play(e: SoundEvent) {
-        if (recordingEvent != null) return
+        if (recordingEvent != null || Fx.muted || Fx.volume <= 0f) return
         if (hasCustom(e)) {
             try {
                 player?.release()
                 player = MediaPlayer().apply {
                     setDataSource(file(e).absolutePath)
+                    setVolume(Fx.volume, Fx.volume)
                     setOnCompletionListener { it.release(); if (player === it) player = null }
                     prepare(); start()
                 }
@@ -52,6 +54,7 @@ class SoundStudio(private val context: Context) {
         val t = tones.getOrPut(e) { makeTrack(synth(e)) }
         try {
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.setVolume(Fx.volume)
             t.reloadStaticData()
             t.play()
         } catch (_: Exception) {}
@@ -66,18 +69,35 @@ class SoundStudio(private val context: Context) {
             SoundEvent.START -> listOf(523f to 0.1f, 784f to 0.18f)
             SoundEvent.CONNECT -> listOf(1000f to 0.07f, 1500f to 0.12f)
             SoundEvent.REC -> listOf(1200f to 0.12f)
+            SoundEvent.BOOT -> listOf(110f to 0.7f)
+            SoundEvent.BUTTON -> listOf(1800f to 0.035f)
+            SoundEvent.WHOOSH -> listOf(0f to 0.32f)
         }
         val total = notes.sumOf { (it.second * rate).toInt() }
         val out = ShortArray(total)
         var i = 0
+        val noise = java.util.Random(3)
+        var lp = 0f
         for ((f, d) in notes) {
             val n = (d * rate).toInt()
             for (k in 0 until n) {
                 val tt = k.toFloat() / rate
-                val env = exp(-tt * 9f) * (if (k < 200) k / 200f else 1f)
+                var env = exp(-tt * 9f) * (if (k < 200) k / 200f else 1f)
                 var v = sin(2 * PI * f * tt).toFloat()
                 if (e == SoundEvent.CLIP) v = if (v > 0) 0.7f else -0.7f   // buzzy square for bumps
-                out[i++] = (v * env * 0.6f * Short.MAX_VALUE).toInt().toShort()
+                if (e == SoundEvent.BOOT) {                                // low hum rising an octave, with a soft fifth
+                    val fr = 110f * (1f + tt / d)
+                    v = (sin(2 * PI * fr * tt) * 0.7 + sin(2 * PI * fr * 1.5 * tt) * 0.3).toFloat()
+                    env = sin(PI * tt / d).toFloat() * 0.8f
+                }
+                if (e == SoundEvent.WHOOSH) {                              // filtered noise sweeping up then fading
+                    val cut = 0.05f + 0.5f * (tt / d)
+                    lp += (noise.nextFloat() * 2f - 1f - lp) * cut
+                    v = lp * 1.6f
+                    env = sin(PI * tt / d).toFloat()
+                }
+                if (e == SoundEvent.BUTTON) env *= 0.5f
+                out[i++] = (v.coerceIn(-1f, 1f) * env * 0.6f * Short.MAX_VALUE).toInt().toShort()
             }
         }
         return out

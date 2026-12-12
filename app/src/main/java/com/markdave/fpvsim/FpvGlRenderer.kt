@@ -11,10 +11,14 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** One vertex buffer of flat-shaded triangles (10 floats per vertex). */
-class GpuMesh(data: FloatArray) {
+class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
     val count = data.size / LowPolyMeshBuilder.FLOATS_PER_VERTEX
     private val vbo = IntArray(1)
 
@@ -36,7 +40,7 @@ class GpuMesh(data: FloatArray) {
         GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
         GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 24)
         GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 36)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count)
+        GLES30.glDrawArrays(mode, 0, count)
     }
 
     fun release() {
@@ -89,6 +93,36 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     @Volatile var recordRequest = 0          // 1 = start, -1 = stop
     @Volatile var coop: CoopLink? = null
     @Volatile var sceneTime = 0f
+    @Volatile var thirdPerson = false       // camera behind the scanned drone instead of FPV
+    @Volatile var titleMode = true          // title screen: draw only the spinning hologram
+    @Volatile var holoYaw = 0.75f           // title hologram orbit, changed by drag / pinch
+    @Volatile var holoPitch = 0.3f
+    @Volatile var holoDist = 7.4f
+    @Volatile var holoDragging = false
+    @Volatile var holoDrone = "neo"
+    @Volatile var holoLeft = 0.42f          // the hologram uses the screen right of this fraction (menu sits left)
+
+    // Neo + Avata scans from the GabrielFPV portfolio, parsed off the GL thread, uploaded when first needed.
+    @Volatile private var models: Map<String, DroneModel> = emptyMap()
+    private class DroneGpu(val body: GpuMesh, val edges: GpuMesh, val props: List<Pair<DroneModel.Prop, Array<GpuMesh>>>)
+    private val droneGpu = HashMap<String, DroneGpu>()
+    private var propAngle = 0f
+    private var titleTime = 0f
+    private var titleCone: GpuMesh? = null
+    private var titleRings: GpuMesh? = null
+    private var shadowRing: GpuMesh? = null
+    private val camPos = FloatArray(3)
+    private var camInit = false
+
+    init {
+        Thread {
+            val out = HashMap<String, DroneModel>()
+            for (n in listOf("neo", "avata")) {
+                try { out[n] = DroneModel.parse(context.assets.open("$n.json").bufferedReader().readText()) } catch (_: Exception) {}
+            }
+            models = out
+        }.start()
+    }
 
     private var scene: SceneData? = null
     private var builtScenario: Scenario? = null
@@ -101,7 +135,9 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     private var program = 0
     private var uMvp = 0; private var uModel = 0; private var uSunDir = 0; private var uSunCol = 0; private var uAmb = 0
-    private var uFogCol = 0; private var uFogDen = 0; private var uCam = 0; private var uAlpha = 0
+    private var uFogCol = 0; private var uFogDen = 0; private var uCam = 0; private var uAlpha = 0; private var uTint = 0
+    private var holoProgram = 0
+    private var hMvp = 0; private var hModel = 0; private var hCam = 0; private var hCol = 0; private var hTime = 0; private var hScan = 0; private var hLight = 0
 
     private val proj = FloatArray(16); private val view = FloatArray(16); private val vp = FloatArray(16)
     private val model = FloatArray(16); private val mvp = FloatArray(16)
@@ -131,7 +167,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         precision mediump float;
         in vec3 vNor; in vec3 vCol; in float vEmit; in vec3 vWorld;
         uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uAmb;
-        uniform vec3 uFogCol; uniform float uFogDen; uniform vec3 uCam; uniform float uAlpha;
+        uniform vec3 uFogCol; uniform float uFogDen; uniform vec3 uCam; uniform float uAlpha; uniform vec3 uTint;
         out vec4 outColor;
         void main() {
             vec3 n = normalize(vNor);
@@ -144,7 +180,23 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             float f = 1.0 - exp(-uFogDen * dist);
             f *= (1.0 - 0.6 * vEmit);
             c = mix(c, uFogCol, clamp(f, 0.0, 1.0));
-            outColor = vec4(c, uAlpha);
+            outColor = vec4(c * uTint, uAlpha);
+        }"""
+
+    // Hologram skin (same idea as the portfolio's holoSkin): bright at grazing angles, faint face-on, soft moving scanlines.
+    private val holoFs = """#version 300 es
+        precision mediump float;
+        in vec3 vNor; in vec3 vCol; in float vEmit; in vec3 vWorld;
+        uniform vec3 uCam; uniform vec3 uHoloCol; uniform float uTime; uniform float uScan; uniform float uLight;
+        out vec4 outColor;
+        void main() {
+            vec3 n = normalize(vNor);
+            vec3 v = normalize(uCam - vWorld);
+            float f = pow(1.0 - abs(dot(n, v)), 2.0);
+            float scan = 1.0 - uScan * 0.22 * (0.5 + 0.5 * sin(gl_FragCoord.y * 0.9 - uTime * 2.5));
+            float a = (0.05 + 0.75 * f) * scan;
+            if (uLight > 0.5) outColor = vec4(uHoloCol, clamp(a * 1.3, 0.0, 1.0));
+            else outColor = vec4(uHoloCol * a, 1.0);
         }"""
 
     private fun compile(type: Int, src: String): Int {
@@ -171,11 +223,29 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         uFogDen = GLES30.glGetUniformLocation(program, "uFogDen")
         uCam = GLES30.glGetUniformLocation(program, "uCam")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
+        uTint = GLES30.glGetUniformLocation(program, "uTint")
+        holoProgram = GLES30.glCreateProgram()
+        GLES30.glAttachShader(holoProgram, compile(GLES30.GL_VERTEX_SHADER, vs))
+        GLES30.glAttachShader(holoProgram, compile(GLES30.GL_FRAGMENT_SHADER, holoFs))
+        GLES30.glLinkProgram(holoProgram)
+        hMvp = GLES30.glGetUniformLocation(holoProgram, "uMVP")
+        hModel = GLES30.glGetUniformLocation(holoProgram, "uModel")
+        hCam = GLES30.glGetUniformLocation(holoProgram, "uCam")
+        hCol = GLES30.glGetUniformLocation(holoProgram, "uHoloCol")
+        hTime = GLES30.glGetUniformLocation(holoProgram, "uTime")
+        hScan = GLES30.glGetUniformLocation(holoProgram, "uScan")
+        hLight = GLES30.glGetUniformLocation(holoProgram, "uLight")
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         // The GL context is new: any old buffers are gone, so rebuild everything.
         builtScenario = null; solidMesh = null; glowMesh = null; skyMesh = null; dynMeshes.clear()
         peerMesh = GpuMesh(LowPolyMeshBuilder().apply { droneModel(0xFF8A20) }.toArray())
+        droneGpu.clear()
+        titleCone = GpuMesh(buildTitleCone())
+        titleRings = GpuMesh(LowPolyMeshBuilder().apply {
+            flatRing(0.395f, 0.42f, 0xFFFFFF, -1.7f); flatRing(1.12f, 1.15f, 0x8C8C8C, -1.7f); flatRing(1.87f, 1.9f, 0x4D4D4D, -1.7f)
+        }.toArray())
+        shadowRing = GpuMesh(LowPolyMeshBuilder().apply { flatRing(0.22f, 0.29f, 0x3DFFB0) }.toArray())
         lastNs = 0L
     }
 
@@ -255,6 +325,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         ensureScene()
         val sc = scene ?: return
         handleRecordRequest()
+        propAngle += dt * (if (titleMode) (if (Fx.level == Fx.FULL) 14f else 0f) else 28f)
+        if (titleMode) { drawTitle(dt); return }
 
         val link = coop
         sceneTime = if (link != null && link.followHostClock()) link.hostSceneTime() else sceneTime + dt
@@ -284,6 +356,13 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         Telemetry.pitchDeg = Math.toDegrees(physics.camPitch.toDouble()).toFloat()
         Telemetry.rollDeg = Math.toDegrees(physics.camRoll.toDouble()).toFloat()
         Telemetry.proximityM = physics.nearestObstacle
+        var best = 99f
+        for (t in sc.targets) {
+            val p = t.pose
+            val dx = physics.x - p.x; val dy = physics.y - (p.y + 0.7f); val dz = physics.z - p.z
+            best = min(best, sqrt(dx * dx + dy * dy + dz * dz))
+        }
+        Telemetry.targetM = best
 
         link?.publishLocal(physics.x, physics.y, physics.z, physics.yaw, sceneTime, sc.scenario.ordinal, requestedTier.ordinal)
 
@@ -292,7 +371,23 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val rx = cos(physics.yaw); val rz = sin(physics.yaw)
         val ux0 = 0f * f[2] - rz * f[1]; val uy0 = rz * f[0] - rx * f[2]; val uz0 = rx * f[1] - 0f * f[0]
         val cr = cos(physics.camRoll); val sr = sin(physics.camRoll)
-        val ux = ux0 * cr + rx * sr; val uy = uy0 * cr; val uz = uz0 * cr + rz * sr
+        var ux = ux0 * cr + rx * sr; var uy = uy0 * cr; var uz = uz0 * cr + rz * sr
+        // Camera: FPV from the drone, or a smooth chase camera behind and above it (3rd person).
+        var ex = physics.x; var ey = physics.y; var ez = physics.z
+        val third = thirdPerson
+        if (third) {
+            val fhx = sin(physics.yaw); val fhz = -cos(physics.yaw)
+            val wx = physics.x - fhx * 1.05f; val wy = physics.y + 0.38f; val wz = physics.z - fhz * 1.05f
+            if (!camInit) { camPos[0] = wx; camPos[1] = wy; camPos[2] = wz; camInit = true }
+            val kk = 1f - exp(-dt * 7f)
+            camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
+            camPos[1] = max(camPos[1], sc.floorY + 0.12f)
+            ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
+            val tx = physics.x + f[0] * 1.6f - ex; val ty = physics.y + f[1] * 1.6f + 0.05f - ey; val tz = physics.z + f[2] * 1.6f - ez
+            val l = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-4f)
+            f[0] = tx / l; f[1] = ty / l; f[2] = tz / l
+            ux = 0f; uy = 1f; uz = 0f
+        } else camInit = false
 
         GLES30.glUseProgram(program)
         for (i in 0..3) GLES30.glEnableVertexAttribArray(i)
@@ -305,21 +400,173 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             for (eye in 0..1) {
                 val off = if (eye == 0) -0.032f else 0.032f
                 GLES30.glViewport(eye * half, 0, half, viewH)
-                renderView(sc, half, viewH, 90f, physics.x + rx * off, physics.y, physics.z + rz * off, f, ux, uy, uz)
+                renderView(sc, half, viewH, 90f, ex + rx * off, ey, ez + rz * off, f, ux, uy, uz, third)
             }
         } else {
             GLES30.glViewport(0, 0, viewW, viewH)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-            renderView(sc, viewW, viewH, 75f, physics.x, physics.y, physics.z, f, ux, uy, uz)
+            renderView(sc, viewW, viewH, 75f, ex, ey, ez, f, ux, uy, uz, third)
         }
 
         if (recorder.isRecording) {
             recorder.drawFrame { w, h ->
                 GLES30.glViewport(0, 0, w, h)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-                renderView(sc, w, h, 75f, physics.x, physics.y, physics.z, f, ux, uy, uz)
+                renderView(sc, w, h, 75f, ex, ey, ez, f, ux, uy, uz, third)
             }
             GLES30.glViewport(0, 0, viewW, viewH)
+        }
+    }
+
+    // ---------------------------------------------------------------- scanned drones (Neo / Avata)
+    private fun gpuFor(name: String): DroneGpu? {
+        droneGpu[name]?.let { return it }
+        val m = models[name] ?: return null
+        val g = DroneGpu(GpuMesh(m.body), GpuMesh(m.bodyEdges, GLES30.GL_LINES),
+            m.props.map { it to arrayOf(GpuMesh(it.tris), GpuMesh(it.edges, GLES30.GL_LINES)) })
+        droneGpu[name] = g
+        return g
+    }
+
+    /** The scans' noses: Avata faces -Z, Neo faces +Z (as on the portfolio site). */
+    private fun noseSign(name: String) = if (name == "neo") -1f else 1f
+
+    /** Draw body (index 0) or edges (index 1) of the drone, props spinning about their hubs. */
+    private fun drawDroneParts(g: DroneGpu, base: FloatArray, part: Int) {
+        System.arraycopy(base, 0, model, 0, 16)
+        drawWithModel(if (part == 0) g.body else g.edges)
+        for ((p, meshes) in g.props) {
+            System.arraycopy(base, 0, model, 0, 16)
+            Matrix.translateM(model, 0, p.px, p.py, p.pz)
+            Matrix.rotateM(model, 0, Math.toDegrees((propAngle * p.dir).toDouble()).toFloat(), 0f, 1f, 0f)
+            drawWithModel(meshes[part])
+        }
+    }
+
+    private val droneBase = FloatArray(16)
+
+    /** Your own drone in 3rd-person view: solid scan, faint neon outline, ring on the ground below. */
+    private fun drawDrone(sc: SceneData) {
+        val g = gpuFor(sc.drone) ?: return
+        val s = noseSign(sc.drone)
+        val maxV = physics.mode.maxSpeedKmh / 3.6f
+        val down = 8f + 18f * min(physics.speed / maxV, 1f) - Math.toDegrees(physics.camPitch.toDouble()).toFloat() * 0.6f
+        val roll = Math.toDegrees(physics.camRoll.toDouble()).toFloat() * 1.4f
+        Matrix.setIdentityM(droneBase, 0)
+        Matrix.translateM(droneBase, 0, physics.x, physics.y, physics.z)
+        Matrix.rotateM(droneBase, 0, -Math.toDegrees(physics.yaw.toDouble()).toFloat() + (if (s < 0) 180f else 0f), 0f, 1f, 0f)
+        Matrix.rotateM(droneBase, 0, -s * down, 1f, 0f, 0f)
+        Matrix.rotateM(droneBase, 0, -s * roll, 0f, 0f, 1f)
+        val size = if (sc.drone == "neo") 0.32f else 0.36f
+        Matrix.scaleM(droneBase, 0, size, size, size)
+        drawDroneParts(g, droneBase, 0)
+        // outline + ground ring (additive)
+        GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE); GLES30.glDepthMask(false)
+        GLES30.glUniform1f(uFogDen, 0f); GLES30.glUniform1f(uAlpha, 0.4f)
+        GLES30.glUniform3f(uTint, 0x3D / 255f, 1f, 0xB0 / 255f)
+        drawDroneParts(g, droneBase, 1)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, physics.x, (if (physics.y > 0f) 0f else sc.floorY) + 0.02f, physics.z)
+        val ringScale = 1f + max(0f, physics.y) * 0.15f
+        Matrix.scaleM(model, 0, ringScale, 1f, ringScale)
+        GLES30.glUniform1f(uAlpha, 0.5f)
+        shadowRing?.let { drawWithModel(it) }
+        GLES30.glUniform3f(uTint, 1f, 1f, 1f); GLES30.glUniform1f(uAlpha, 1f); GLES30.glUniform1f(uFogDen, sc.env.fogDensity)
+        GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    private fun buildTitleCone(): FloatArray {
+        val b = LowPolyMeshBuilder()
+        val segs = 48; val y0 = -1.7f; val y1 = 0.6f; val r0 = 0.35f; val r1 = 2.4f
+        for (i in 0 until segs) {
+            val a0 = 2 * PIf * i / segs; val a1 = 2 * PIf * (i + 1) / segs
+            b.quad(cos(a0) * r0, y0, sin(a0) * r0, cos(a1) * r0, y0, sin(a1) * r0, cos(a1) * r1, y1, sin(a1) * r1, cos(a0) * r1, y1, sin(a0) * r1, 0x0E0E0E, 1f)
+        }
+        return b.toArray()
+    }
+
+    /** Title screen: the rotating GabrielFPV hologram (Neo or Avata) on a light-cone base, right of the menu. */
+    private fun drawTitle(dt: Float) {
+        titleTime += dt
+        val full = Fx.level == Fx.FULL; val off = Fx.level == Fx.OFF; val light = !Palette.dark
+        if (full && !holoDragging) holoYaw += dt * 0.35f
+        val bg = Palette.bgRgb
+        GLES30.glViewport(0, 0, viewW, viewH)
+        GLES30.glClearColor((bg shr 16 and 255) / 255f, (bg shr 8 and 255) / 255f, (bg and 255) / 255f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        val x0 = (viewW * holoLeft).toInt(); val w = (viewW - x0).coerceAtLeast(1)
+        GLES30.glViewport(x0, 0, w, viewH)
+        Matrix.perspectiveM(proj, 0, 36f, w.toFloat() / viewH.coerceAtLeast(1), 0.1f, 100f)
+        val cy = cos(holoPitch); val exx = holoDist * cy * sin(holoYaw); val eyy = holoDist * sin(holoPitch); val ezz = holoDist * cy * cos(holoYaw)
+        Matrix.setLookAtM(view, 0, exx, eyy, ezz, 0f, -0.1f, 0f, 0f, 1f, 0f)
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        val col = if (light) 0x007A8A else 0x00F0FF
+        val cr = (col shr 16 and 255) / 255f; val cg = (col shr 8 and 255) / 255f; val cb = (col and 255) / 255f
+
+        GLES30.glUseProgram(program)
+        for (i in 0..3) GLES30.glEnableVertexAttribArray(i)
+        GLES30.glUniform3f(uSunDir, 0.4f, 0.8f, 0.5f); GLES30.glUniform3f(uSunCol, 1f, 1f, 1f); GLES30.glUniform3f(uAmb, 0.55f, 0.6f, 0.65f)
+        GLES30.glUniform3f(uFogCol, 0f, 0f, 0f); GLES30.glUniform1f(uFogDen, 0f); GLES30.glUniform3f(uCam, exx, eyy, ezz)
+        GLES30.glUniform3f(uTint, 1f, 1f, 1f); GLES30.glUniform1f(uAlpha, 1f)
+
+        // base: light cone + rings
+        if (!off) {
+            GLES30.glEnable(GLES30.GL_BLEND); GLES30.glDepthMask(false)
+            GLES30.glUniform3f(uTint, cr, cg, cb)
+            Matrix.setIdentityM(model, 0)
+            if (light) {
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA); GLES30.glUniform1f(uAlpha, 0.55f)
+            } else {
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE); GLES30.glUniform1f(uAlpha, 1f)
+                titleCone?.let { drawWithModel(it) }
+            }
+            titleRings?.let { drawWithModel(it) }
+            GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
+        }
+
+        val name = holoDrone
+        val g = gpuFor(name) ?: return
+        Matrix.setIdentityM(droneBase, 0)
+        Matrix.translateM(droneBase, 0, 0f, 0.55f + (if (full) sin(titleTime * 1.2f) * 0.06f else 0f), 0f)
+        Matrix.rotateM(droneBase, 0, if (noseSign(name) < 0) 180f else 0f, 0f, 1f, 0f)
+        Matrix.scaleM(droneBase, 0, 3.3f, 3.3f, 3.3f)
+        if (off) {
+            GLES30.glUniform3f(uTint, 1f, 1f, 1f); GLES30.glUniform1f(uAlpha, 1f)
+            drawDroneParts(g, droneBase, 0)
+        } else {
+            // hologram skin
+            GLES30.glUseProgram(holoProgram)
+            GLES30.glEnable(GLES30.GL_BLEND); GLES30.glDepthMask(false)
+            if (light) GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA) else GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
+            GLES30.glUniform3f(hCam, exx, eyy, ezz); GLES30.glUniform3f(hCol, cr, cg, cb)
+            GLES30.glUniform1f(hTime, titleTime); GLES30.glUniform1f(hScan, if (full) 1f else 0f); GLES30.glUniform1f(hLight, if (light) 1f else 0f)
+            drawHoloParts(g, droneBase)
+            GLES30.glUseProgram(program)
+        }
+        // neon outline with a soft shimmer (well under 3 changes a second)
+        GLES30.glEnable(GLES30.GL_BLEND); GLES30.glDepthMask(false)
+        if (light) GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA) else GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glUniform3f(uTint, cr, cg, cb)
+        GLES30.glUniform1f(uAlpha, if (full) 0.84f + 0.1f * sin(titleTime * 2.1f) + 0.05f * sin(titleTime * 5.3f) else 0.95f)
+        drawDroneParts(g, droneBase, 1)
+        GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glViewport(0, 0, viewW, viewH)
+    }
+
+    /** Same as drawDroneParts(.., 0) but with the hologram program's matrices. */
+    private fun drawHoloParts(g: DroneGpu, base: FloatArray) {
+        fun draw(m: GpuMesh) {
+            Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
+            GLES30.glUniformMatrix4fv(hMvp, 1, false, mvp, 0)
+            GLES30.glUniformMatrix4fv(hModel, 1, false, model, 0)
+            m.draw()
+        }
+        System.arraycopy(base, 0, model, 0, 16); draw(g.body)
+        for ((p, meshes) in g.props) {
+            System.arraycopy(base, 0, model, 0, 16)
+            Matrix.translateM(model, 0, p.px, p.py, p.pz)
+            Matrix.rotateM(model, 0, Math.toDegrees((propAngle * p.dir).toDouble()).toFloat(), 0f, 1f, 0f)
+            draw(meshes[0])
         }
     }
 
@@ -360,7 +607,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     private fun renderView(
         sc: SceneData, w: Int, h: Int, fovY: Float,
-        ex: Float, ey: Float, ez: Float, f: FloatArray, ux: Float, uy: Float, uz: Float,
+        ex: Float, ey: Float, ez: Float, f: FloatArray, ux: Float, uy: Float, uz: Float, drawOwnDrone: Boolean = false,
     ) {
         Matrix.perspectiveM(proj, 0, fovY, w.toFloat() / h.coerceAtLeast(1), 0.05f, 700f)
         Matrix.setLookAtM(view, 0, ex, ey, ez, ex + f[0], ey + f[1], ez + f[2], ux, uy, uz)
@@ -370,6 +617,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         setColor(uSunCol, env.sun); setColor(uAmb, env.ambient); setColor(uFogCol, env.fog)
         GLES30.glUniform3f(uCam, ex, ey, ez)
         GLES30.glUniform1f(uAlpha, 1f)
+        GLES30.glUniform3f(uTint, 1f, 1f, 1f)
 
         // Sky dome follows the camera
         GLES30.glDepthMask(false)
@@ -396,13 +644,14 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             Matrix.scaleM(model, 0, 1.5f, 1.5f, 1.5f)
             peerMesh?.let { drawWithModel(it) }
         }
+        if (drawOwnDrone) drawDrone(sc)
 
         // Additive glow (light beams, pyro, sun)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
         GLES30.glDepthMask(false)
         GLES30.glUniform1f(uFogDen, 0f)
-        GLES30.glUniform1f(uAlpha, 0.4f)
+        GLES30.glUniform1f(uAlpha, if (Fx.level == Fx.FULL) 0.4f + 0.06f * sin(sceneTime * 2.2f) else 0.4f)  // slow pulse
         Matrix.setIdentityM(model, 0)
         glowMesh?.let { drawWithModel(it) }
         for (i in sc.dynamics.indices) {
