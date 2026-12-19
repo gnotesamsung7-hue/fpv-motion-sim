@@ -29,6 +29,9 @@ class HudOverlayView(context: Context) : View(context) {
     var recording = false
     var recordStartMs = 0L
     var coopText = ""
+    var droneText = ""          // e.g. "AVATA 360 · 360° · 0:42 saved"
+    var reframeText = ""        // shown with a progress bar while reframing
+    var reframeProgress = -1f   // 0..1, or -1 when not reframing
 
     private var flashColor = Color.GREEN
     private var flashUntil = 0L
@@ -188,6 +191,16 @@ class HudOverlayView(context: Context) : View(context) {
             c.drawText("REC %02d:%02d".format(secs / 60, secs % 60), cx - 28 * dp, 75 * dp, text)
         }
         if (coopText.isNotEmpty()) c.drawText(coopText, tx, h * 0.30f - 26 * dp, text)
+        if (droneText.isNotEmpty()) c.drawText(droneText, tx, h * 0.30f - (if (coopText.isNotEmpty()) 44 else 26) * dp, text)
+        if (reframeProgress >= 0f) {
+            // Reframe: progress bar along the bottom with the time and the hint
+            val bx0 = w * 0.2f; val bx1 = w * 0.8f; val by = h - 30 * dp
+            c.drawRect(bx0 - 10 * dp, by - 30 * dp, bx1 + 10 * dp, by + 12 * dp, panel)
+            c.drawLine(bx0, by, bx1, by, guide)
+            fill.color = Palette.accent
+            c.drawRect(bx0, by - 2 * dp, bx0 + (bx1 - bx0) * reframeProgress.coerceIn(0f, 1f), by + 2 * dp, fill)
+            c.drawText(reframeText, bx0, by - 10 * dp, text)
+        }
         if (now < messageUntil) {
             val tw = text.measureText(lastMessage)
             c.drawText(lastMessage, cx - tw / 2, cy - 50 * dp, text)

@@ -5,6 +5,7 @@
 Gabriel FPV Sim lets you practice FPV drone flying on your phone.
 You fly through gaps, chase cars, and film practice shots at a wedding, a house, a concert and more.
 Two holo levels use the real 3D scans of the DJI Neo and DJI Avata.
+You can also fly the DJI Avata 360. Its 360° camera lets you look anywhere, during and after the flight.
 
 ## What you need
 
@@ -63,11 +64,21 @@ Type the number shown on the other phone under **Menu → Phone Controller**.
 Tap the level name at the top of the flight screen. A list opens.
 
 - **Gaps**: fly through wall slits, under tables, through shelves, trees and moving gates.
-- **Car Chase**: follow two sports cars on a mountain road.
+- **Car Chase**: a short drift circuit. Four cars drift through every corner: a red sports car, a cream Suzuki Every, a blue Asia Towner and a white Daihatsu Hijet. Fly under the 3 gantries.
 - **Wedding**, **Real Estate**, **Concert**, **Skatepark**, **Resort**: practice smooth shots at events.
 - **Arena**: glowing racing gates and towers.
 - **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
-- **Holo Drift Chase (Avata)**: chase two neon cars drifting around a track. Fly under the 5 bridges.
+- **Holo Drift Chase (Avata)**: chase the sports car, Towner and Hijet, in neon, drifting around a track. Fly under the 5 bridges.
+
+## Pick your drone
+
+Tap the **Drone** button at the top. Each tap picks the next drone:
+
+- **Neo**: small and quick to react. Slower top speed. It fits through tighter openings.
+- **Avata**: the middle choice. Each level starts with it, except the Neo gap run.
+- **Avata 360**: a little faster, a little heavier, a little bigger.
+
+The app remembers your drone for each level.
 
 In **Gaps**, the **Gap** button changes the opening size: **Wide**, **Med** or **Tight**.
 In the car levels, the **Cars** button sets **Slow** or **Fast**.
@@ -81,6 +92,45 @@ Tap **View: FPV** or **View: Behind** at the top.
 
 The app remembers your choice for each level.
 The two holo levels start in **Behind** view.
+
+## Use the Avata 360's 360° camera
+
+Pick **Avata 360** with the **Drone** button. A **Cam** button appears next to it.
+
+- **Cam: 360°**: the camera films in every direction.
+- **Cam: Single Lens**: a normal forward camera, like the other drones.
+
+Watch the drone in **Behind** view when you switch. The camera turns.
+
+In **360°** mode, while you fly:
+
+1. Drag on the screen to look around. You can look behind or straight up.
+2. Pinch to zoom out or in.
+3. Double-tap to look straight ahead again.
+
+In **Behind** view, dragging swings the camera around your drone.
+
+The screen shows how much of your 360 flight is saved, for example **360° · 0:42 saved**.
+Up to 3 minutes are kept.
+
+## Choose your shot after the flight (Reframe)
+
+A 360 camera films everything. So you can choose where to look later.
+
+1. Fly in **360°** mode.
+2. Tap **Reframe**. Your flight plays again from the start.
+3. Drag to aim the camera. Pinch to zoom. Tap **Recenter** to look ahead again.
+4. Tap **❚❚ Pause** or **▶ Play** to stop or go on.
+5. Tap **⟲ Restart** to watch from the start again.
+6. When you like your angle, tap **● REC**. Keep aiming while it plays.
+7. The video stops by itself at the end of the flight. You can also tap **■ STOP**.
+8. Tap **Exit Reframe** to fly again from where you were.
+
+The video is saved in the Movies folder, like other recordings.
+Tapping **● REC** after the replay ends starts it again from the top.
+
+A new 360 flight starts when you tap **Reset Position**, change level or drone, or switch to **360°** again.
+The saved flight is cleared when you close the app.
 
 ## Read the screen
 
@@ -119,7 +169,8 @@ On the menu, the drone hologram spins on the right.
 
 - Drag across it to turn it.
 - Pinch to zoom in or out.
-- Tap **Show Avata** or **Show Neo** to switch drones.
+- Tap **Show Avata**, **Show Avata 360** or **Show Neo** to switch drones.
+- The Avata 360 turns its camera every few seconds. (Only with **Full** effects.)
 
 ## Fly with a friend
 
@@ -163,9 +214,12 @@ Tap **Share link** to send it in a message.
 
 - Start in **Cine** and **Wide** gaps. Move up when it feels easy.
 - In the chase levels, try to keep the **CAR** distance between 5 and 10 m.
+- On the drift circuit, film from the outside of a corner. The cars slide right past you.
 - Tap **Zero / Level** again whenever the drone drifts while you hold still.
 - Use **Behind** view to learn the lines. Then switch to **FPV**.
 - Tap **Reset Position** to start a level again.
+- Try the **Neo** in **Tight** gaps. It is the smallest drone.
+- In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
 
 ## If something goes wrong
 
@@ -178,7 +232,10 @@ Tap **Share link** to send it in a message.
 - If the drone drifts on its own, hold the controller phone still and tap **Zero / Level**.
 - If the screen feels slow, open **Settings** and choose **Lite** or **Off**.
 - If you can't skip the start animation, tap the screen once and wait one second.
+- If dragging does not move the camera, check you picked **Avata 360** and **Cam: 360°**.
+- If **Reframe** says to fly first, fly at least one second in **360°** mode.
+- If the camera view looks stuck sideways, double-tap the screen.
 
 ## Version
 
-Gabriel FPV Sim 2.0.0 – 12 December 2026
+Gabriel FPV Sim 2.1.0 – 19 December 2026

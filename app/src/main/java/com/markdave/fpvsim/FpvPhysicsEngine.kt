@@ -77,7 +77,8 @@ class FpvPhysicsEngine {
     var camRoll = 0f      // radians, + = banked right
     var vx = 0f; var vy = 0f; var vz = 0f
     var mode = RateMode.NORMAL
-    val radius = 0.15f    // prop-guard hitbox
+    var kind = DroneKind.AVATA      // which drone: its top speed, reaction and size
+    val radius get() = kind.radius  // prop-guard hitbox
     var clipCount = 0
     var nearestObstacle = 99f
 
@@ -113,7 +114,7 @@ class FpvPhysicsEngine {
         sJx += (deadzone(joyX, 0.08f) - sJx) * a
         sJy += (deadzone(joyY, 0.08f) - sJy) * a
 
-        val maxV = mode.maxSpeedKmh / 3.6f
+        val maxV = mode.maxSpeedKmh / 3.6f * kind.speedMul
         val roll = deadzone(sRoll / 60f, 0.04f) * 60f
         val speedFactor = 0.35f + 0.65f * min(speed / maxV, 1f)
         yaw += Math.toRadians((roll * mode.yawGain * speedFactor).toDouble()).toFloat() * dt
@@ -124,10 +125,10 @@ class FpvPhysicsEngine {
         val f = FloatArray(3); forward(f)
         val rx = cos(yaw); val rz = sin(yaw)
         val thrust = sThr * maxV
-        val dvx = f[0] * thrust + rx * sJx * mode.strafe
-        val dvy = f[1] * thrust + sJy * mode.climb
-        val dvz = f[2] * thrust + rz * sJx * mode.strafe
-        val k = 1f - exp(-dt * mode.response)
+        val dvx = f[0] * thrust + rx * sJx * mode.strafe * kind.speedMul
+        val dvy = f[1] * thrust + sJy * mode.climb * kind.speedMul
+        val dvz = f[2] * thrust + rz * sJx * mode.strafe * kind.speedMul
+        val k = 1f - exp(-dt * mode.response * kind.agility)
         vx += (dvx - vx) * k; vy += (dvy - vy) * k; vz += (dvz - vz) * k
 
         // Move in small sub-steps so fast flight cannot tunnel through thin walls.

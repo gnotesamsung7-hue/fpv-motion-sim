@@ -5,9 +5,11 @@ Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over 
 
 **How to use the app: see the [User Guide](USER_GUIDE.md).** This README covers setup (GitHub, building, installing).
 
-Scenarios: Gap Practice (Wide / Med / Tight), Car Chase, Wedding, Real Estate one-take, Concert,
+Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit), Wedding, Real Estate one-take, Concert,
 Skatepark, Beach Resort & Marina, Gate Arena, plus **Holo Gap Run (Neo)** and **Holo Drift Chase (Avata)**
-built from the GabrielFPV portfolio's 3D scans. FPV or behind-the-drone view, Cine / Normal / Sport rates,
+built from the GabrielFPV portfolio's 3D scans. Fly the DJI Neo, Avata or **Avata 360** in any level; the Avata 360
+has a 360° camera mode (look anywhere while flying) and **Reframe** (replay the flight, pick the angle, record it).
+FPV or behind-the-drone view, Cine / Normal / Sport rates,
 VR split-screen, framing guides, flight recording to MP4, Wi-Fi co-op, sound studio, light and dark themes,
 and the FX pack (start animation, tap effects, sound effects, spinning hologram on the menu).
 
@@ -123,10 +125,18 @@ The first install with the new key also needs one uninstall of the old (debug-si
 | Sideways crab slide | Mini joystick left/right | Left stick left/right |
 
 Top bar: USB · Scenario · Gap tier (Gaps) / Cars Slow-Fast (car chases) · Rate · View (FPV / Behind) ·
+Drone (Neo / Avata / Avata 360) · Cam 360° / Single Lens and Reframe (Avata 360) ·
 Zero / Calibrate · Reset Position · ● REC · Grid · VR · Bytes · Menu.
 
 Menu (title screen): FLY · Phone Controller · Wi-Fi Co-op · Sound Studio · Settings (theme, effects, volume, mute) ·
-Share App (QR) · Credits, with the Neo / Avata hologram on the right (drag to rotate, pinch to zoom).
+Share App (QR) · Credits, with the Neo / Avata / Avata 360 hologram on the right (drag to rotate, pinch to zoom).
+
+**Chase cars:** `models/cars/` holds `make_chase_cars.py` (turns the three STL files into the app's car files), `make_every.py` (the modelled Suzuki Every), plus each car's `.glb`
+and `.blend`. Run it the same way with the STL folder and an output folder, then copy the three `.json` files to `app/src/main/assets/`.
+
+**Avata 360 model:** `models/avata360/` holds the Blender script, `.glb` and `.blend`. To change the model, edit
+`make_avata360.py`, run it with Blender's Python (`pip install bpy`, then `python3 make_avata360.py out`) on a personal
+computer, and copy `out/avata360.json` to `app/src/main/assets/`.
 
 **Recording:** ● REC saves the clean camera view (no OSD) as a 1280×720 MP4 to *Movies/Gabriel FPV Sim*.
 

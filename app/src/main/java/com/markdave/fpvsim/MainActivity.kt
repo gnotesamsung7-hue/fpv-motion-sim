@@ -54,6 +54,12 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private lateinit var rateBtn: Button
     private lateinit var recBtn: Button
     private lateinit var viewBtn: Button
+    private lateinit var droneBtn: Button
+    private lateinit var camBtn: Button
+    private lateinit var reframeBtn: Button
+    private lateinit var reframeBar: View
+    private lateinit var playBtn: Button
+    private lateinit var rfRecBtn: Button
     private lateinit var fxLayer: TouchFxLayer
     private lateinit var holoBadge: TextView
     private var boot: BootView? = null
@@ -95,6 +101,8 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         renderer.rateMode = RateMode.values()[prefs.getInt("rate", 1).coerceIn(0, 2)]
         Scenarios.carsFast = prefs.getBoolean("carsFast", false)
         renderer.thirdPerson = viewPref(renderer.requestedScenario)
+        renderer.drone = dronePref(renderer.requestedScenario)
+        renderer.cam360 = prefs.getBoolean("cam360", true)
         renderer.holoDrone = prefs.getString("holoDrone", "neo") ?: "neo"
 
         val root = FrameLayout(this)
@@ -106,11 +114,14 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
         root.addView(glView, FrameLayout.LayoutParams(-1, -1))
+        glView.setOnTouchListener(lookTouch)
         hud = HudOverlayView(this).apply { showFraming = prefs.getBoolean("framing", true) }
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
 
         bar = buildControlBar()
         root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        reframeBar = buildReframeBar().apply { visibility = View.GONE }
+        root.addView(reframeBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         tuner = ByteTunerPanel(this, usb, byteMap).apply { visibility = View.GONE }
         root.addView(tuner, FrameLayout.LayoutParams((380 * dp).toInt(), -1, Gravity.START).apply { topMargin = (48 * dp).toInt() })
@@ -170,8 +181,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                     if (renderer.requestedScenario != s) {
                         renderer.requestedScenario = s
                         prefs.edit().putInt("scenario", pos).apply()
-                        renderer.thirdPerson = viewPref(s)
-                        updateViewButton()
+                        applyLevelPrefs(s)
                     }
                     updateTierButton()
                 }
@@ -187,6 +197,12 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         row.addView(rateBtn)
         viewBtn = button("") { toggleView() }
         row.addView(viewBtn)
+        droneBtn = button("") { cycleDrone() }
+        row.addView(droneBtn)
+        camBtn = button("") { toggleCam360() }
+        row.addView(camBtn)
+        reframeBtn = button("Reframe") { startReframe() }
+        row.addView(reframeBtn)
         row.addView(button("Zero / Calibrate") { calibrate() })
         row.addView(button("Reset Position") { renderer.resetRequested = true; sound.play(SoundEvent.START) })
         recBtn = button("● REC") { toggleRecording() }
@@ -198,8 +214,136 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         row.addView(button("VR") { setVr(true) })
         row.addView(button("Bytes") { toggleTuner() })
         row.addView(button("Menu") { showTitle(true) })
-        updateTierButton(); updateRateButton(); updateViewButton()
+        updateTierButton(); updateRateButton(); updateViewButton(); updateDroneButtons()
         return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
+    /** Shown instead of the control bar while reframing a 360 flight. */
+    private fun buildReframeBar(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
+        }
+        row.addView(TextView(this).apply {
+            text = "REFRAME"; textSize = 13f; setTextColor(Palette.accent); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding((4 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+        })
+        playBtn = button("❚❚ Pause") { renderer.replayPlaying = !renderer.replayPlaying }
+        row.addView(playBtn)
+        row.addView(button("⟲ Restart") { renderer.replayRestart = true })
+        rfRecBtn = button("● REC") { reframeRecord() }
+        row.addView(rfRecBtn)
+        row.addView(button("Recenter") { recenterLook() })
+        row.addView(viewBtnClone())
+        row.addView(button("Exit Reframe") { stopReframe() })
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
+    private fun viewBtnClone() = button("View") { toggleView() }.also { b -> b.tag = "rfView"; b.text = viewBtn.text }
+
+    // ------------------------------------------------------------------ drones, 360 camera, reframe
+    /** Each level remembers its own view and drone. */
+    private fun applyLevelPrefs(s: Scenario) {
+        renderer.thirdPerson = viewPref(s)
+        renderer.drone = dronePref(s)
+        updateViewButton(); updateDroneButtons()
+    }
+
+    private fun dronePref(s: Scenario) = DroneKind.of(prefs.getString("drone_${s.name}", null)) ?: s.defaultDrone
+
+    private fun cycleDrone() {
+        val d = DroneKind.values()[(renderer.drone.ordinal + 1) % DroneKind.values().size]
+        renderer.drone = d
+        prefs.edit().putString("drone_${renderer.requestedScenario.name}", d.key).apply()
+        recenterLook()
+        updateDroneButtons()
+        hud.message("${d.label} ready")
+    }
+
+    private fun toggleCam360() {
+        renderer.cam360 = !renderer.cam360
+        prefs.edit().putBoolean("cam360", renderer.cam360).apply()
+        if (renderer.cam360) renderer.clearFlightLog = true   // a new 360 flight starts now
+        recenterLook()
+        updateDroneButtons()
+        hud.message(if (renderer.cam360) "360 mode: drag to look around, pinch to zoom" else "Single Lens: normal FPV camera")
+    }
+
+    private fun updateDroneButtons() {
+        droneBtn.text = "Drone: ${renderer.drone.label.removePrefix("DJI ")}"
+        val a360 = renderer.drone == DroneKind.AVATA360
+        camBtn.visibility = if (a360) View.VISIBLE else View.GONE
+        camBtn.text = if (renderer.cam360) "Cam: 360°" else "Cam: Single Lens"
+        reframeBtn.visibility = if (a360 && renderer.cam360) View.VISIBLE else View.GONE
+    }
+
+    private fun recenterLook() { renderer.lookYaw = 0f; renderer.lookPitch = 0f; renderer.fov = 75f }
+
+    private fun startReframe() {
+        if (renderer.flightSeconds < 1f) { hud.message("Fly in 360 mode first, then tap Reframe"); return }
+        if (recording) renderer.recordRequest = -1
+        recenterLook()
+        renderer.reframe = true
+        bar.visibility = View.GONE; tuner.visibility = View.GONE
+        reframeBar.visibility = View.VISIBLE
+        reframeBar.findViewWithTag<Button>("rfView")?.text = viewBtn.text
+        hud.message("Drag to aim · pinch to zoom · tap ● REC to save this view")
+        sound.play(SoundEvent.WHOOSH)
+    }
+
+    private fun stopReframe() {
+        if (recording) renderer.recordRequest = -1
+        renderer.reframe = false
+        recenterLook()
+        reframeBar.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        hud.reframeProgress = -1f
+    }
+
+    /** REC while reframing: at the end of the flight it starts again from the top; the clip stops itself at the end. */
+    private fun reframeRecord() {
+        if (!recording && !renderer.replayPlaying && renderer.replayTime >= renderer.replayDuration - 0.05f) renderer.replayRestart = true
+        if (!recording) renderer.replayPlaying = true
+        toggleRecording()
+    }
+
+    /** 360 mode: drag to look (or swing the camera around the drone in Behind view), pinch to zoom, double-tap to recenter. */
+    private val lookTouch = object : View.OnTouchListener {
+        private var lastX = 0f; private var lastY = 0f; private var pinch = 0f; private var lastUp = 0L; private var downAt = 0L
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            if (!renderer.lookActive || renderer.titleMode || renderer.vrMode) return false
+            val k = Math.toRadians(renderer.fov.toDouble()).toFloat() / v.height.coerceAtLeast(1)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; downAt = System.currentTimeMillis() }
+                MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) pinch = spread(e)
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount >= 2) {
+                        val d = spread(e)
+                        if (pinch > 0f && d > 0f) renderer.fov = (renderer.fov * pinch / d).coerceIn(40f, 120f)
+                        pinch = d
+                    } else {
+                        var yaw = renderer.lookYaw - (e.x - lastX) * k
+                        if (yaw > Math.PI) yaw -= (2 * Math.PI).toFloat()
+                        if (yaw < -Math.PI) yaw += (2 * Math.PI).toFloat()
+                        renderer.lookYaw = yaw
+                        renderer.lookPitch = (renderer.lookPitch + (e.y - lastY) * k).coerceIn(-1.5f, 1.5f)
+                    }
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    val now = System.currentTimeMillis()
+                    if (now - downAt < 200) {
+                        if (now - lastUp < 350) { recenterLook(); lastUp = 0L } else lastUp = now
+                    }
+                    pinch = 0f
+                }
+                MotionEvent.ACTION_CANCEL -> pinch = 0f
+                MotionEvent.ACTION_POINTER_UP -> { pinch = 0f; val i = if (e.actionIndex == 0) 1 else 0; lastX = e.getX(i); lastY = e.getY(i) }
+            }
+            return true
+        }
+        private fun spread(e: MotionEvent) = kotlin.math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
     }
 
     private fun buildTitleScreen(): View {
@@ -270,13 +414,15 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     }
 
     private fun updateHoloLabels(right: View = title) {
-        val neo = renderer.holoDrone == "neo"
-        holoBadge.text = if (neo) "HOLO VIEW // DJI NEO" else "HOLO VIEW // DJI AVATA"
-        right.findViewWithTag<Button>("holoSwitch")?.text = if (neo) "Show Avata" else "Show Neo"
+        val now = DroneKind.of(renderer.holoDrone) ?: DroneKind.NEO
+        val next = DroneKind.values()[(now.ordinal + 1) % DroneKind.values().size]
+        holoBadge.text = "HOLO VIEW // ${now.label.uppercase()}"
+        right.findViewWithTag<Button>("holoSwitch")?.text = "Show ${next.label.removePrefix("DJI ")}"
     }
 
     private fun switchHoloDrone() {
-        renderer.holoDrone = if (renderer.holoDrone == "neo") "avata" else "neo"
+        val now = DroneKind.of(renderer.holoDrone) ?: DroneKind.NEO
+        renderer.holoDrone = DroneKind.values()[(now.ordinal + 1) % DroneKind.values().size].key
         prefs.edit().putString("holoDrone", renderer.holoDrone).apply()
         updateHoloLabels()
     }
@@ -349,6 +495,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     }
 
     private fun showTitle(show: Boolean) {
+        if (show && renderer.reframe) stopReframe()
         title.visibility = if (show) View.VISIBLE else View.GONE
         renderer.titleMode = show       // the title hologram replaces the flight while the menu is open
         sound.play(SoundEvent.WHOOSH)
@@ -365,7 +512,10 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         updateViewButton()
     }
 
-    private fun updateViewButton() { viewBtn.text = if (renderer.thirdPerson) "View: Behind" else "View: FPV" }
+    private fun updateViewButton() {
+        viewBtn.text = if (renderer.thirdPerson) "View: Behind" else "View: FPV"
+        if (::reframeBar.isInitialized) reframeBar.findViewWithTag<Button>("rfView")?.text = viewBtn.text
+    }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
@@ -466,7 +616,20 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         override fun run() {
             updateUsbButton()
             val active = ControllerState.usbActive
-            hud.touchEnabled = !active && !RemoteInput.active
+            hud.touchEnabled = !active && !RemoteInput.active && !renderer.reframe
+            val d = renderer.drone
+            hud.droneText = d.label.uppercase() + when {
+                d != DroneKind.AVATA360 -> ""
+                !renderer.cam360 -> " · SINGLE LENS"
+                else -> " · 360° · %d:%02d saved".format(renderer.flightSeconds.toInt() / 60, renderer.flightSeconds.toInt() % 60)
+            }
+            if (renderer.reframe) {
+                val t = renderer.replayTime; val total = renderer.replayDuration
+                hud.reframeProgress = if (total > 0f) t / total else 0f
+                hud.reframeText = "%d:%02d / %d:%02d · drag to aim · pinch to zoom · double-tap to recenter".format(
+                    t.toInt() / 60, t.toInt() % 60, total.toInt() / 60, total.toInt() % 60)
+                playBtn.text = if (renderer.replayPlaying) "❚❚ Pause" else "▶ Play"
+            }
             if (active != lastUsbActive) {
                 lastUsbActive = active
                 if (!active) { TouchInput.throttle = 0f }
@@ -491,6 +654,9 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                     "Created by Mark Dave\n\n" +
                     "Concept, scenarios and flight practice design: Mark Dave\n" +
                     "DJI Neo and Avata 3D scans and holo levels: GabrielFPV portfolio\n" +
+                    "DJI Avata 360 model: made from DJI's published size and photos\n" +
+                    "Chase cars (sports car, Asia Towner, Daihatsu Hijet): 3D files supplied by Mark Dave\n" +
+                    "Suzuki Every-style van: modelled from Mark Dave's pictures\n" +
                     "Built with Kotlin and OpenGL ES 3.0\n" +
                     "QR codes: ZXing (Apache License 2.0)\n\n" +
                     "Not affiliated with or endorsed by DJI."
@@ -574,6 +740,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         renderer.requestedTier = GapTier.values().getOrNull(tier) ?: renderer.requestedTier
         renderer.requestedScenario = s
         scenarioSpinner.setSelection(scen)
+        applyLevelPrefs(s)
         updateTierButton()
     }
 
@@ -647,6 +814,8 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             if (recording) hud.recordStartMs = System.currentTimeMillis()
             recBtn.text = if (recording) "■ STOP" else "● REC"
             recBtn.setTextColor(if (recording) Palette.bad else Palette.text)
+            rfRecBtn.text = recBtn.text
+            rfRecBtn.setTextColor(if (recording) Palette.bad else Palette.text)
             sound.play(SoundEvent.REC)
             message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         }

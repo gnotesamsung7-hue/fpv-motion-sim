@@ -101,10 +101,39 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     @Volatile var holoDragging = false
     @Volatile var holoDrone = "neo"
     @Volatile var holoLeft = 0.42f          // the hologram uses the screen right of this fraction (menu sits left)
+    @Volatile var drone = DroneKind.AVATA   // the drone you fly (picked per level)
 
-    // Neo + Avata scans from the GabrielFPV portfolio, parsed off the GL thread, uploaded when first needed.
+    // Avata 360 camera: 360 mode lets you look anywhere (drag) and zoom (pinch); Single Lens = normal FPV.
+    @Volatile var cam360 = true
+    @Volatile var lookYaw = 0f              // radians, view turned right of the drone's heading
+    @Volatile var lookPitch = 0f            // radians, view tilted up
+    @Volatile var fov = 75f                 // degrees, 360 mode only
+    val lookActive get() = drone == DroneKind.AVATA360 && cam360
+
+    // Reframe: replay the last 360 flight and choose the view (and record it).
+    @Volatile var reframe = false
+    @Volatile var replayPlaying = true
+    @Volatile var replayRestart = false
+    @Volatile var replayTime = 0f; private set
+    @Volatile var replayDuration = 0f; private set
+    @Volatile var flightSeconds = 0f; private set   // length of the 360 flight saved so far
+    @Volatile var clearFlightLog = false
+    private val flightLog = FlightLog()
+    private var wasReframe = false
+    private var liveSceneTime = 0f
+    private val rp = FloatArray(7)
+
+    // The pose being shown this frame: the live flight, or the replay.
+    private var poseX = 0f; private var poseY = 0f; private var poseZ = 0f
+    private var poseYaw = 0f; private var posePitch = 0f; private var poseRoll = 0f; private var poseSpeed = 0f
+    private var gimbalDeg = 0f              // 0 = lenses up/down (360), -90 = one lens forward (Single Lens)
+
+    // Neo + Avata scans from the GabrielFPV portfolio and the Avata 360 model, parsed off the GL thread, uploaded when first needed.
     @Volatile private var models: Map<String, DroneModel> = emptyMap()
-    private class DroneGpu(val body: GpuMesh, val edges: GpuMesh, val props: List<Pair<DroneModel.Prop, Array<GpuMesh>>>)
+    private class DroneGpu(
+        val body: GpuMesh, val edges: GpuMesh, val props: List<Pair<DroneModel.Prop, Array<GpuMesh>>>,
+        val gimbal: Pair<DroneModel.Prop, Array<GpuMesh>>?,
+    )
     private val droneGpu = HashMap<String, DroneGpu>()
     private var propAngle = 0f
     private var titleTime = 0f
@@ -116,8 +145,9 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     init {
         Thread {
+            CarModels.load { n -> context.assets.open(n).bufferedReader().readText() }   // chase cars first: levels wait for them
             val out = HashMap<String, DroneModel>()
-            for (n in listOf("neo", "avata")) {
+            for (n in DroneKind.values().map { it.key }) {
                 try { out[n] = DroneModel.parse(context.assets.open("$n.json").bufferedReader().readText()) } catch (_: Exception) {}
             }
             models = out
@@ -132,6 +162,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private var skyMesh: GpuMesh? = null
     private var peerMesh: GpuMesh? = null
     private val dynMeshes = ArrayList<GpuMesh>()
+    private val dynLines = ArrayList<GpuMesh?>()      // glowing outlines of moving objects (holo cars)
 
     private var program = 0
     private var uMvp = 0; private var uModel = 0; private var uSunDir = 0; private var uSunCol = 0; private var uAmb = 0
@@ -238,7 +269,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         // The GL context is new: any old buffers are gone, so rebuild everything.
-        builtScenario = null; solidMesh = null; glowMesh = null; skyMesh = null; dynMeshes.clear()
+        builtScenario = null; solidMesh = null; glowMesh = null; skyMesh = null; dynMeshes.clear(); dynLines.clear()
         peerMesh = GpuMesh(LowPolyMeshBuilder().apply { droneModel(0xFF8A20) }.toArray())
         droneGpu.clear()
         titleCone = GpuMesh(buildTitleCone())
@@ -257,16 +288,22 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private fun ensureScene() {
         val s = requestedScenario; val t = requestedTier
         if (builtScenario == s && (s != Scenario.GAPS || builtTier == t)) return
+        if (!CarModels.tried) return      // the chase cars are still loading (a moment after start)
         val data = Scenarios.build(s, t)
         solidMesh?.release(); glowMesh?.release(); skyMesh?.release()
         dynMeshes.forEach { it.release() }; dynMeshes.clear()
+        dynLines.forEach { it?.release() }; dynLines.clear()
         solidMesh = GpuMesh(data.solid)
         glowMesh = GpuMesh(data.glow)
         skyMesh = GpuMesh(buildSky(data.env))
-        data.dynamics.forEach { dynMeshes.add(GpuMesh(it.mesh)) }
+        data.dynamics.forEach { d ->
+            dynMeshes.add(GpuMesh(d.mesh))
+            dynLines.add(d.lines?.let { GpuMesh(it, GLES30.GL_LINES) })
+        }
         scene = data
         builtScenario = s; builtTier = t
         sceneTime = 0f
+        flightLog.clear(); flightSeconds = 0f
         physics.reset(data.spawn[0], data.spawn[1], data.spawn[2], data.spawn[3])
         Telemetry.streak = 0
         listener.onSceneReady(s)
@@ -323,10 +360,27 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         if (now - fpsStart > 1_000_000_000L) { Telemetry.fps = fpsCount; fpsCount = 0; fpsStart = now }
 
         ensureScene()
-        val sc = scene ?: return
         handleRecordRequest()
         propAngle += dt * (if (titleMode) (if (Fx.level == Fx.FULL) 14f else 0f) else 28f)
+        val gTarget = if (cam360) 0f else -90f      // the gimbal twists at about 180°/s, like the real one switching modes
         if (titleMode) { drawTitle(dt); return }
+        val sc = scene ?: return
+        gimbalDeg += (gTarget - gimbalDeg).coerceIn(-180f * dt, 180f * dt)
+
+        if (clearFlightLog) { clearFlightLog = false; flightLog.clear(); flightSeconds = 0f }
+        val replay = reframe
+        if (replay != wasReframe) {
+            wasReframe = replay
+            if (replay) {
+                liveSceneTime = sceneTime; replayTime = 0f; replayPlaying = true
+                replayDuration = flightLog.duration
+                if (recorder.isRecording) listener.onRecordingChanged(false, recorder.stop())
+            } else {
+                sceneTime = liveSceneTime
+                if (recorder.isRecording) listener.onRecordingChanged(false, recorder.stop())
+            }
+        }
+        if (replay) { drawReplay(sc, dt); return }
 
         val link = coop
         sceneTime = if (link != null && link.followHostClock()) link.hostSceneTime() else sceneTime + dt
@@ -336,9 +390,11 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             resetRequested = false
             physics.reset(sc.spawn[0], sc.spawn[1], sc.spawn[2], sc.spawn[3])
             sc.gaps.forEach { it.inside = false }
+            flightLog.clear(); flightSeconds = 0f
         }
 
         physics.mode = rateMode
+        if (physics.kind != drone) { physics.kind = drone; flightLog.clear(); flightSeconds = 0f }
         val phone = RemoteInput.active
         val usb = !phone && ControllerState.usbActive
         val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
@@ -350,12 +406,14 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             if (phone) RemoteInput.joyY else if (usb) ControllerState.joyY else TouchInput.joyY,
             sc.colliders, sc.gaps, this, sc.floorY,
         )
-        Telemetry.speedKmh = physics.speed * 3.6f
-        Telemetry.altitudeM = physics.y
         Telemetry.throttlePct = thr * 100f
-        Telemetry.pitchDeg = Math.toDegrees(physics.camPitch.toDouble()).toFloat()
-        Telemetry.rollDeg = Math.toDegrees(physics.camRoll.toDouble()).toFloat()
         Telemetry.proximityM = physics.nearestObstacle
+        poseX = physics.x; poseY = physics.y; poseZ = physics.z
+        poseYaw = physics.yaw; posePitch = physics.camPitch; poseRoll = physics.camRoll; poseSpeed = physics.speed
+        if (lookActive) {
+            flightLog.add(dt, poseX, poseY, poseZ, poseYaw, posePitch, sceneTime)
+            flightSeconds = flightLog.duration
+        }
         var best = 99f
         for (t in sc.targets) {
             val p = t.pose
@@ -366,28 +424,76 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
         link?.publishLocal(physics.x, physics.y, physics.z, physics.yaw, sceneTime, sc.scenario.ordinal, requestedTier.ordinal)
 
-        // Camera vectors
-        val f = FloatArray(3); physics.forward(f)
-        val rx = cos(physics.yaw); val rz = sin(physics.yaw)
+        drawFlight(sc, dt)
+    }
+
+    /** Replay of the saved 360 flight: the drone flies its path again while you choose where to look. */
+    private fun drawReplay(sc: SceneData, dt: Float) {
+        if (replayRestart) { replayRestart = false; replayTime = 0f; replayPlaying = true }
+        replayDuration = flightLog.duration
+        if (flightLog.count == 0) return
+        if (replayPlaying) {
+            replayTime = min(replayTime + dt, replayDuration)
+            if (replayTime >= replayDuration) {
+                replayPlaying = false
+                if (recorder.isRecording) listener.onRecordingChanged(false, recorder.stop())   // the clip ends with the flight
+            }
+        }
+        flightLog.sample(replayTime, rp)
+        poseX = rp[0]; poseY = rp[1]; poseZ = rp[2]; poseYaw = rp[3]; posePitch = rp[4]; poseRoll = 0f; poseSpeed = rp[6]
+        sceneTime = rp[5]
+        sc.dynamics.forEach { it.update(sceneTime) }
+        Telemetry.throttlePct = 0f
+        Telemetry.proximityM = 99f
+        Telemetry.targetM = 99f
+        drawFlight(sc, if (replayPlaying) dt else 0f)
+    }
+
+    private val fwd = FloatArray(3)
+
+    /** Camera for this frame's pose (FPV, 360 look-around, or behind), then the 3D view, VR halves and recording. */
+    private fun drawFlight(sc: SceneData, dt: Float) {
+        val look = lookActive
+        Telemetry.speedKmh = poseSpeed * 3.6f
+        Telemetry.altitudeM = poseY
+        // Camera vectors. 360 mode: the view can turn anywhere and the horizon stays level (like a 360 camera).
+        val camYaw = poseYaw + (if (look) lookYaw else 0f)
+        val camPitch = if (look) (posePitch + lookPitch).coerceIn(-1.5f, 1.5f) else posePitch
+        val camRoll = if (look) 0f else poseRoll
+        Telemetry.pitchDeg = Math.toDegrees(camPitch.toDouble()).toFloat()
+        Telemetry.rollDeg = Math.toDegrees(camRoll.toDouble()).toFloat()
+        val f = fwd
+        val cp = cos(camPitch)
+        f[0] = sin(camYaw) * cp; f[1] = sin(camPitch); f[2] = -cos(camYaw) * cp
+        val rx = cos(camYaw); val rz = sin(camYaw)
         val ux0 = 0f * f[2] - rz * f[1]; val uy0 = rz * f[0] - rx * f[2]; val uz0 = rx * f[1] - 0f * f[0]
-        val cr = cos(physics.camRoll); val sr = sin(physics.camRoll)
+        val cr = cos(camRoll); val sr = sin(camRoll)
         var ux = ux0 * cr + rx * sr; var uy = uy0 * cr; var uz = uz0 * cr + rz * sr
         // Camera: FPV from the drone, or a smooth chase camera behind and above it (3rd person).
-        var ex = physics.x; var ey = physics.y; var ez = physics.z
+        var ex = poseX; var ey = poseY; var ez = poseZ
         val third = thirdPerson
         if (third) {
-            val fhx = sin(physics.yaw); val fhz = -cos(physics.yaw)
-            val wx = physics.x - fhx * 1.05f; val wy = physics.y + 0.38f; val wz = physics.z - fhz * 1.05f
+            // In 360 mode, dragging swings the chase camera around the drone.
+            val orbit = poseYaw + (if (look) lookYaw else 0f)
+            val lift = if (look) lookPitch.coerceIn(-0.6f, 1.2f) else 0f
+            val fhx = sin(orbit); val fhz = -cos(orbit)
+            val back = 1.05f * cos(lift)
+            val wx = poseX - fhx * back; val wy = poseY + 0.38f + 1.05f * sin(lift); val wz = poseZ - fhz * back
             if (!camInit) { camPos[0] = wx; camPos[1] = wy; camPos[2] = wz; camInit = true }
-            val kk = 1f - exp(-dt * 7f)
+            val kk = if (dt <= 0f) 1f else 1f - exp(-dt * 7f)
             camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
             camPos[1] = max(camPos[1], sc.floorY + 0.12f)
             ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
-            val tx = physics.x + f[0] * 1.6f - ex; val ty = physics.y + f[1] * 1.6f + 0.05f - ey; val tz = physics.z + f[2] * 1.6f - ez
+            val df = FloatArray(3)
+            val dcp = cos(posePitch)
+            df[0] = sin(poseYaw) * dcp; df[1] = sin(posePitch); df[2] = -cos(poseYaw) * dcp
+            val ahead = if (look) 0.3f else 1.6f      // orbiting: keep the drone in the middle
+            val tx = poseX + df[0] * ahead - ex; val ty = poseY + df[1] * ahead + 0.05f - ey; val tz = poseZ + df[2] * ahead - ez
             val l = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-4f)
             f[0] = tx / l; f[1] = ty / l; f[2] = tz / l
             ux = 0f; uy = 1f; uz = 0f
         } else camInit = false
+        val fovNow = if (look) fov else 75f
 
         GLES30.glUseProgram(program)
         for (i in 0..3) GLES30.glEnableVertexAttribArray(i)
@@ -405,14 +511,14 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         } else {
             GLES30.glViewport(0, 0, viewW, viewH)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-            renderView(sc, viewW, viewH, 75f, ex, ey, ez, f, ux, uy, uz, third)
+            renderView(sc, viewW, viewH, fovNow, ex, ey, ez, f, ux, uy, uz, third)
         }
 
         if (recorder.isRecording) {
             recorder.drawFrame { w, h ->
                 GLES30.glViewport(0, 0, w, h)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-                renderView(sc, w, h, 75f, ex, ey, ez, f, ux, uy, uz, third)
+                renderView(sc, w, h, fovNow, ex, ey, ez, f, ux, uy, uz, third)
             }
             GLES30.glViewport(0, 0, viewW, viewH)
         }
@@ -423,13 +529,14 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         droneGpu[name]?.let { return it }
         val m = models[name] ?: return null
         val g = DroneGpu(GpuMesh(m.body), GpuMesh(m.bodyEdges, GLES30.GL_LINES),
-            m.props.map { it to arrayOf(GpuMesh(it.tris), GpuMesh(it.edges, GLES30.GL_LINES)) })
+            m.props.map { it to arrayOf(GpuMesh(it.tris), GpuMesh(it.edges, GLES30.GL_LINES)) },
+            m.gimbal?.let { it to arrayOf(GpuMesh(it.tris), GpuMesh(it.edges, GLES30.GL_LINES)) })
         droneGpu[name] = g
         return g
     }
 
-    /** The scans' noses: Avata faces -Z, Neo faces +Z (as on the portfolio site). */
-    private fun noseSign(name: String) = if (name == "neo") -1f else 1f
+    /** The scans' noses: Avata and Avata 360 face -Z, Neo faces +Z (as on the portfolio site). */
+    private fun noseSign(name: String) = DroneKind.of(name)?.noseSign ?: 1f
 
     /** Draw body (index 0) or edges (index 1) of the drone, props spinning about their hubs. */
     private fun drawDroneParts(g: DroneGpu, base: FloatArray, part: Int) {
@@ -441,23 +548,35 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             Matrix.rotateM(model, 0, Math.toDegrees((propAngle * p.dir).toDouble()).toFloat(), 0f, 1f, 0f)
             drawWithModel(meshes[part])
         }
+        g.gimbal?.let { (p, meshes) ->
+            gimbalModel(base, p)
+            drawWithModel(meshes[part])
+        }
+    }
+
+    /** Gimbal pod: twisted about the drone's side-to-side axis through its pivot. */
+    private fun gimbalModel(base: FloatArray, p: DroneModel.Prop) {
+        System.arraycopy(base, 0, model, 0, 16)
+        Matrix.translateM(model, 0, p.px, p.py, p.pz)
+        Matrix.rotateM(model, 0, gimbalDeg, 1f, 0f, 0f)
     }
 
     private val droneBase = FloatArray(16)
 
     /** Your own drone in 3rd-person view: solid scan, faint neon outline, ring on the ground below. */
     private fun drawDrone(sc: SceneData) {
-        val g = gpuFor(sc.drone) ?: return
-        val s = noseSign(sc.drone)
-        val maxV = physics.mode.maxSpeedKmh / 3.6f
-        val down = 8f + 18f * min(physics.speed / maxV, 1f) - Math.toDegrees(physics.camPitch.toDouble()).toFloat() * 0.6f
-        val roll = Math.toDegrees(physics.camRoll.toDouble()).toFloat() * 1.4f
+        val kind = drone
+        val g = gpuFor(kind.key) ?: return
+        val s = kind.noseSign
+        val maxV = physics.mode.maxSpeedKmh / 3.6f * kind.speedMul
+        val down = 8f + 18f * min(poseSpeed / maxV, 1f) - Math.toDegrees(posePitch.toDouble()).toFloat() * 0.6f
+        val roll = Math.toDegrees(poseRoll.toDouble()).toFloat() * 1.4f
         Matrix.setIdentityM(droneBase, 0)
-        Matrix.translateM(droneBase, 0, physics.x, physics.y, physics.z)
-        Matrix.rotateM(droneBase, 0, -Math.toDegrees(physics.yaw.toDouble()).toFloat() + (if (s < 0) 180f else 0f), 0f, 1f, 0f)
+        Matrix.translateM(droneBase, 0, poseX, poseY, poseZ)
+        Matrix.rotateM(droneBase, 0, -Math.toDegrees(poseYaw.toDouble()).toFloat() + (if (s < 0) 180f else 0f), 0f, 1f, 0f)
         Matrix.rotateM(droneBase, 0, -s * down, 1f, 0f, 0f)
         Matrix.rotateM(droneBase, 0, -s * roll, 0f, 0f, 1f)
-        val size = if (sc.drone == "neo") 0.32f else 0.36f
+        val size = kind.size
         Matrix.scaleM(droneBase, 0, size, size, size)
         drawDroneParts(g, droneBase, 0)
         // outline + ground ring (additive)
@@ -466,8 +585,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         GLES30.glUniform3f(uTint, 0x3D / 255f, 1f, 0xB0 / 255f)
         drawDroneParts(g, droneBase, 1)
         Matrix.setIdentityM(model, 0)
-        Matrix.translateM(model, 0, physics.x, (if (physics.y > 0f) 0f else sc.floorY) + 0.02f, physics.z)
-        val ringScale = 1f + max(0f, physics.y) * 0.15f
+        Matrix.translateM(model, 0, poseX, (if (poseY > 0f) 0f else sc.floorY) + 0.02f, poseZ)
+        val ringScale = (1f + max(0f, poseY) * 0.15f) * kind.size / 0.36f
         Matrix.scaleM(model, 0, ringScale, 1f, ringScale)
         GLES30.glUniform1f(uAlpha, 0.5f)
         shadowRing?.let { drawWithModel(it) }
@@ -526,6 +645,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
         val name = holoDrone
         val g = gpuFor(name) ?: return
+        // Avata 360 on the title screen: the gimbal shows off its twist every few seconds (Full effects only).
+        if (name == DroneKind.AVATA360.key) {
+            val cyc = titleTime % 8f
+            val tgt = if (full && cyc > 4f) -90f else 0f
+            gimbalDeg += (tgt - gimbalDeg).coerceIn(-180f * dt, 180f * dt)
+        }
         Matrix.setIdentityM(droneBase, 0)
         Matrix.translateM(droneBase, 0, 0f, 0.55f + (if (full) sin(titleTime * 1.2f) * 0.06f else 0f), 0f)
         Matrix.rotateM(droneBase, 0, if (noseSign(name) < 0) 180f else 0f, 0f, 1f, 0f)
@@ -568,6 +693,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             Matrix.rotateM(model, 0, Math.toDegrees((propAngle * p.dir).toDouble()).toFloat(), 0f, 1f, 0f)
             draw(meshes[0])
         }
+        g.gimbal?.let { (p, meshes) -> gimbalModel(base, p); draw(meshes[0]) }
     }
 
     private fun handleRecordRequest() {
@@ -658,6 +784,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             val d = sc.dynamics[i]
             if (!d.glow || !d.pose.visible) continue
             poseModel(d.pose); drawWithModel(dynMeshes[i])
+        }
+        GLES30.glUniform1f(uAlpha, 0.85f)
+        for (i in sc.dynamics.indices) {
+            val l = dynLines.getOrNull(i) ?: continue
+            if (!sc.dynamics[i].pose.visible) continue
+            poseModel(sc.dynamics[i].pose); drawWithModel(l)
         }
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)

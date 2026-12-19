@@ -44,6 +44,23 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.1.0 (19 Dec 2026): DJI Avata 360, drone picker, 360 mode + Reframe
+- New drone **DJI Avata 360**, modelled (no scan exists): `models/avata360/make_avata360.py` (Blender 5 Python, re-run to change it), `avata360.glb`, `avata360.blend`. App asset `app/src/main/assets/avata360.json` is written by the same script.
+  - Size from DJI specs 246 x 199 x 55.5 mm. 3,764 triangles. Colours: graphite body, lighter battery, app cyan accent on lights and lens rings.
+  - JSON format extended (old scans unchanged): `color` (main colour), `parts` [{pstl, pcol, pemit, pg}] and `gc` (gimbal pivot). pg=1 parts twist about X with the gimbal: 0° = lenses up/down (360), -90° = one lens forward (Single Lens).
+  - glb actions: Spin_FL/FR/RL/RR, GimbalTwist.
+- **Drone picker** (`Drone:` button), saved per level as `drone_<SCENARIO>`. Default: Neo for Holo Gap Run, Avata everywhere else (classic levels used to show the Neo scan in Behind view; now the Avata, same flight feel as before).
+  - `DroneKind` (Drones.kt): Neo 0.75x speed, 1.25x reaction, 0.11 m hitbox. Avata 1.0x, 0.15 m. Avata 360 1.05x speed, 0.85x reaction, 0.17 m. From DJI top speeds (Neo 12 m/s Sport, Avata 2 16, Avata 360 18 m/s Sport; 455 g).
+- **Cam: 360° / Single Lens** (Avata 360 only, pref `cam360`). 360°: drag = look (grab-the-scene), pinch = FOV 40-120°, double-tap = recenter, horizon kept level. Behind view: drag orbits the chase cam.
+- **Reframe**: in 360° mode the flight is logged (`FlightLog`, 30 Hz, 3 min max, memory only). Reframe replays it (pose + level clock, so cars/crowds match) while you aim; ● REC records the reframed view to Movies and stops at the end of the flight. Log clears on reset, level change, drone change, and switching to 360°.
+- Title hologram cycles Neo → Avata → Avata 360; the Avata 360 twists its gimbal every 4 s (Full FX only).
+- **Chase cars from Mark's STL files** (complete.stl = sports car, Asia_Towner.stl, Daihatsu_Hijet.stl): `models/cars/make_chase_cars.py` turns them into `app/src/main/assets/{sportscar,towner,hijet}.json` (+ .glb/.blend in `models/cars/`).
+  - Real size: sports car 4.36 m, Towner 3.20 m, Hijet 3.30 m. Vans' 4 loose print wheels are placed in the wheel wells (found by ray-casting: x -23 / +25 file units, centre z 0.5, track +-15).
+  - Colours: paint (red / blue / white), glass, dark trim and tyres, glowing head- and taillights stuck onto the body by ray-cast. Body cut along the window edges, flat panels merged, then cut down to ~6-6.6k triangles each.
+  - **Suzuki Every-style van** modelled from Mark's 2 reference pictures (no STL): `models/cars/make_every.py` → `assets/every.json` (+ .glb/.blend). 3.395 x 1.475 x 1.895 m, 2.43 m wheelbase, cream paint, 1,216 triangles, no badge or plate text.
+  - **Car Chase is now a drift circuit** (replaces the 1 km mountain road, its bridges and truck gaps): 439 m closed loop, 12 m wide, tightest bend 12.8 m radius. Kerbs in the bends, tyre walls outside them, guard rails on the straights, grandstand with crowd on the main straight, 3 gantries (gaps: Start / Finish, Gantry 2, Gantry 3), light towers. 4 cars drift in a train 9 m apart (sports car, Every, Towner, Hijet), same drift logic as the holo chase: lead car slows into bends, slip angle follows curvature (up to ~40°). Cars: Slow 8-15 m/s, Fast 12-24 m/s. `LowPolyMeshBuilder.truck()` removed (only the old road used it).
+  - `CarModels` (Cars.kt) loads them at start (~160 ms, before the levels build). Car Chase and Holo Drift Chase now have 3 cars each (sports car leads in Holo). Holo cars: dark green fill + neon outline lines (`DynamicObject.lines`, edges at 50°). If a file is missing, that car falls back to the old box car.
+
 ## v2.0.0 (12 Dec 2026): holo levels, FX pack, rename
 - App name "Gabriel FPV Sim" (Mark's choice). Package `com.markdave.fpvsim`, repo name and QR link unchanged.
 - `assets/neo.json`, `assets/avata.json`: the GabrielFPV portfolio's 3D scans (binary STL in base64 + 4 props with hub and
@@ -78,6 +95,7 @@ Source of truth for decisions. Update on every change.
 
 ## Not tested yet
 - v2.0.0 on a phone: holo levels frame rate (~200k vertices), title hologram, boot animation, tap effects, themes, sounds.
+- v2.1.0 on a phone: Avata 360 look-drag and pinch feel, Reframe replay and recording, gimbal twist animation, drone picker per level.
 - Phone controller on real phones (Wi-Fi latency, sensor feel, hotspot discovery).
 - The Gradle/APK build itself (first Actions run), real phone, USB OTG with the controller, GL shaders on a GPU,
   MP4 recording, two-phone co-op, mic recording, in-app ZXing QR.

@@ -218,14 +218,6 @@ class LowPolyMeshBuilder {
         box(0f, 0.85f, 1.95f, 1.6f, 0.06f, 0.25f, accent)                     // spoiler
     }
 
-    /** Box truck facing -Z, ~7 m long. */
-    fun truck(color: Int) {
-        box(0f, 0.4f, -2.6f, 2.3f, 1.9f, 1.8f, 0xD8D8D8)
-        box(0f, 0.4f, 1.0f, 2.4f, 2.8f, 5.2f, color)
-        for (sz in floatArrayOf(-2.6f, 0f, 2.6f)) for (sx in floatArrayOf(-1.1f, 1.1f)) box(sx, 0f, sz, 0.3f, 0.8f, 0.8f, 0x161616)
-        box(0f, 1.4f, -3.52f, 2.0f, 0.7f, 0.04f, 0x223040)
-    }
-
     fun tree(x: Float, z: Float, h: Float, leaf: Int = 0x3E8E41, trunk: Int = 0x6B4A2E) {
         prism(x, 0f, z, 0.18f * h / 5f + 0.08f, h * 0.35f, 5, trunk)
         prism(x, h * 0.3f, z, h * 0.28f, h * 0.45f, 6, leaf, topRadius = 0f)

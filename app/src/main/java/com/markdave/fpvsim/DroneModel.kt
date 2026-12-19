@@ -7,31 +7,45 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * The DJI Neo / Avata 3D scans from the GabrielFPV portfolio (assets/neo.json, assets/avata.json).
+ * Drone models: the DJI Neo / Avata 3D scans from the GabrielFPV portfolio (assets/neo.json, assets/avata.json)
+ * and the modelled DJI Avata 360 (assets/avata360.json).
  * Each file holds the body and 4 propellers as base64 binary STL, plus each prop's hub and spin direction.
+ * The Avata 360 file also has coloured parts ("parts") and a twisting camera gimbal (parts with pg=1, pivot "gc").
  * Same conversion as the website: Z-up scan -> Y-up, centered, 1 unit across, nose toward -Z.
  */
-class DroneModel(val body: FloatArray, val bodyEdges: FloatArray, val props: List<Prop>) {
+class DroneModel(
+    val body: FloatArray, val bodyEdges: FloatArray, val props: List<Prop>,
+    val gimbal: Prop? = null,   // twists about X through (px, py, pz); null for the scans
+) {
     class Prop(val tris: FloatArray, val edges: FloatArray, val px: Float, val py: Float, val pz: Float, val dir: Int)
 
     companion object {
         private const val BODY_COLOR = 0xB4BCC2
         private const val EDGE_COLOR = 0xFFFFFF   // tinted at draw time (green in levels, cyan on the title screen)
 
-        fun parse(json: String): DroneModel {
+        private class Part(val pts: FloatArray, val color: Int, val emit: Float, val gimbal: Boolean)
+
+        /** [edgeCos]: outline where faces meet at more than this angle (cosine); 35° for the drones. */
+        fun parse(json: String, edgeCos: Float = 0.819f): DroneModel {
             val stls = Regex("\"stl\"\\s*:\\s*\"([^\"]+)\"").findAll(json).map { it.groupValues[1] }.toList()
             val centers = Regex("\"c\"\\s*:\\s*\\[([^\\]]+)]").findAll(json).map { m ->
                 m.groupValues[1].split(",").map { it.trim().toFloat() }
             }.toList()
             val dirs = Regex("\"dir\"\\s*:\\s*(-?\\d+)").findAll(json).map { it.groupValues[1].toInt() }.toList()
             require(stls.isNotEmpty()) { "no STL in model file" }
+            val mainColor = Regex("\"color\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toInt() ?: BODY_COLOR
+            val parts = Regex("\"pstl\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"pcol\"\\s*:\\s*(\\d+)\\s*,\\s*\"pemit\"\\s*:\\s*([\\d.]+)\\s*,\\s*\"pg\"\\s*:\\s*(\\d)")
+                .findAll(json).map { m ->
+                    Part(stl(m.groupValues[1]), m.groupValues[2].toInt(), m.groupValues[3].toFloat(), m.groupValues[4] == "1")
+                }.toList()
+            val gc = Regex("\"gc\"\\s*:\\s*\\[([^\\]]+)]").find(json)?.groupValues?.get(1)?.split(",")?.map { it.trim().toFloat() }
 
             val bodyRaw = stl(stls[0])
-            // Bounding box of the body (after Z-up -> Y-up) sets the center and the scale.
+            // Bounding box of the body and its parts (after Z-up -> Y-up) sets the center and the scale.
             var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
             var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-            for (i in bodyRaw.indices step 3) {
-                val x = bodyRaw[i]; val y = bodyRaw[i + 1]; val z = bodyRaw[i + 2]
+            for (a in listOf(bodyRaw) + parts.map { it.pts }) for (i in a.indices step 3) {
+                val x = a[i]; val y = a[i + 1]; val z = a[i + 2]
                 if (x < minX) minX = x; if (x > maxX) maxX = x
                 if (y < minY) minY = y; if (y > maxY) maxY = y
                 if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
@@ -45,16 +59,41 @@ class DroneModel(val body: FloatArray, val bodyEdges: FloatArray, val props: Lis
                 }
                 return out
             }
+            // pivot: scan (x, y, z) -> (x, z, -y), then centered and scaled like the body
+            fun pivot(c: List<Float>) = floatArrayOf((c[0] - mx) * k, (c[2] - my) * k, (-c[1] - mz) * k)
             val body = fit(bodyRaw)
             val props = ArrayList<Prop>()
             for (p in 1 until stls.size) {
                 val c = centers.getOrNull(p - 1) ?: continue
-                // pivot: scan (x, y, z) -> (x, z, -y), then centered and scaled like the body
-                val px = (c[0] - mx) * k; val py = (c[2] - my) * k; val pz = (-c[1] - mz) * k
+                val (px, py, pz) = pivot(c).toList()
                 val pts = fit(stl(stls[p]), px, py, pz)
-                props.add(Prop(triangles(pts, BODY_COLOR, 0f), edges(pts, EDGE_COLOR), px, py, pz, dirs.getOrElse(p - 1) { 1 }))
+                props.add(Prop(triangles(pts, mainColor, 0f), edges(pts, EDGE_COLOR, edgeCos), px, py, pz, dirs.getOrElse(p - 1) { 1 }))
             }
-            return DroneModel(triangles(body, BODY_COLOR, 0f), edges(body, EDGE_COLOR), props)
+            val bodyTris = ArrayList<FloatArray>().apply { add(triangles(body, mainColor, 0f)) }
+            val bodyEdges = ArrayList<FloatArray>().apply { add(edges(body, EDGE_COLOR, edgeCos)) }
+            for (part in parts.filter { !it.gimbal }) {
+                val pts = fit(part.pts)
+                bodyTris.add(triangles(pts, part.color, part.emit)); bodyEdges.add(edges(pts, EDGE_COLOR, edgeCos))
+            }
+            var gimbal: Prop? = null
+            val gParts = parts.filter { it.gimbal }
+            if (gParts.isNotEmpty() && gc != null) {
+                val (gx, gy, gz) = pivot(gc).toList()
+                val tris = ArrayList<FloatArray>(); val lines = ArrayList<FloatArray>()
+                for (part in gParts) {
+                    val pts = fit(part.pts, gx, gy, gz)
+                    tris.add(triangles(pts, part.color, part.emit)); lines.add(edges(pts, EDGE_COLOR, edgeCos))
+                }
+                gimbal = Prop(join(tris), join(lines), gx, gy, gz, 0)
+            }
+            return DroneModel(join(bodyTris), join(bodyEdges), props, gimbal)
+        }
+
+        private fun join(list: List<FloatArray>): FloatArray {
+            val out = FloatArray(list.sumOf { it.size })
+            var o = 0
+            for (a in list) { System.arraycopy(a, 0, out, o, a.size); o += a.size }
+            return out
         }
 
         /** Binary STL (base64) -> xyz triangle positions, converted Z-up -> Y-up: (x, y, z) -> (x, z, -y). */
@@ -92,8 +131,7 @@ class DroneModel(val body: FloatArray, val bodyEdges: FloatArray, val props: Lis
         }
 
         /** Outline lines where neighbouring faces meet at more than 35° (like three.js EdgesGeometry). */
-        private fun edges(p: FloatArray, color: Int): FloatArray {
-            val cos35 = 0.819f
+        private fun edges(p: FloatArray, color: Int, cos35: Float): FloatArray {
             val q = 1e-4f
             fun key(i: Int): Long {
                 val x = Math.round(p[i] / q).toLong(); val y = Math.round(p[i + 1] / q).toLong(); val z = Math.round(p[i + 2] / q).toLong()

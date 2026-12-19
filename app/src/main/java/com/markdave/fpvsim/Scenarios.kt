@@ -34,6 +34,7 @@ class DynamicObject(
     val glow: Boolean,
     val collider: Aabb?,
     val animate: (t: Float, pose: Pose, collider: Aabb?) -> Unit,
+    val lines: FloatArray? = null,      // optional glowing outline (drawn as lines), e.g. the holo cars
 ) {
     val pose = Pose()
     fun update(t: Float) = animate(t, pose, collider)
@@ -54,7 +55,7 @@ class SceneData(
     val spawn: FloatArray,          // x, y, z, yaw(rad)
     val env: SceneEnv,
     val floorY: Float,
-    val drone: String,                    // "neo" or "avata": the scan shown in 3rd-person view
+    val drone: String,                    // the level's own drone key ("neo" / "avata"); you can pick another per level
     val targets: List<DynamicObject>,     // things to chase (cars); their distance shows on the OSD
     val thirdPersonDefault: Boolean,
 )
@@ -119,6 +120,11 @@ private class Kit {
         val b = LowPolyMeshBuilder()
         b.build()
         dyn.add(DynamicObject(b.toArray(), glow, if (collider) Aabb(0f, -99f, 0f, 0f, -98f, 0f) else null, animate))
+    }
+
+    /** Same as dynamic() for a ready-made mesh (the STL chase cars), with an optional glowing outline. */
+    fun dynamicMesh(mesh: FloatArray, lines: FloatArray? = null, animate: (Float, Pose, Aabb?) -> Unit) {
+        dyn.add(DynamicObject(mesh, false, Aabb(0f, -99f, 0f, 0f, -98f, 0f), animate, lines))
     }
 
     /** Wall along X at depth z. Openings: [from, to, bottom, top]. */
@@ -250,7 +256,7 @@ private class Kit {
         }
     }
 
-    fun finish(s: Scenario, spawn: FloatArray, env: SceneEnv, drone: String = "neo",
+    fun finish(s: Scenario, spawn: FloatArray, env: SceneEnv, drone: String = "avata",
                targets: List<DynamicObject> = emptyList(), thirdPersonDefault: Boolean = false): SceneData {
         val all = ArrayList<Aabb>(colliders)
         dyn.forEach { d -> d.collider?.let { all.add(it) } }
@@ -412,107 +418,125 @@ object Scenarios {
         return k.finish(Scenario.GAPS, floatArrayOf(0f, 1.4f, 7f, 0f), DAY)
     }
 
-    // ------------------------------------------------------------------ Car chase
+    // ------------------------------------------------------------------ Car chase: drift circuit
     private fun carChase(): SceneData {
         val k = Kit(); val m = k.m
-        val wig = floatArrayOf(0f, 40f, -30f, 50f, 10f, -40f, 30f, -20f, 45f, -10f, 20f, -35f)
-        val ctrl = (0 until 12).map { i ->
-            val a = 2 * PIf * i / 12; val r = 160f + wig[i]
-            floatArrayOf(cos(a) * r, sin(a) * r)
-        }
-        val road = RoadSpline(ctrl)
-        val n = road.samples
+        // A tight closed circuit (~440 m): main straight with grandstand, sweeper, hairpins and an S-bend, 12 m wide.
+        val ctrl = listOf(
+            -60f to 20f, 0f to 20f, 50f to 20f, 78f to 5f, 80f to -25f, 62f to -48f, 40f to -44f,
+            22f to -30f, 2f to -34f, -25f to -55f, -55f to -60f, -80f to -35f, -82f to 0f,
+        ).map { floatArrayOf(it.first, it.second) }
+        val road = RoadSpline(ctrl, 900)
+        val n = road.samples; val step = road.length / n
+        val rw = 12f
         m.ground(-420f, -420f, 420f, 420f, 0f, 0x6E9A4E)
-        m.ground(235f, -420f, 420f, 420f, 0.02f, 0x2F7FA8, emit = 0.1f) // sea on the east side
-        k.scenery(330f, 21, 16, snow = true)
-
+        m.ground(-108f, -84f, 108f, 50f, 0.015f, 0x9A9C96)            // paved run-off around the track
+        k.scenery(330f, 21, 16)
         val p = FloatArray(4); val q = FloatArray(4)
-        val step = road.length / n
-        // Truck stops: find samples where the road runs along an axis, so trucks align with their boxes.
-        val truckSpots = ArrayList<Int>()
-        for (target in intArrayOf(n / 8, n * 3 / 8, n * 5 / 8, n * 7 / 8)) {
-            var best = target
-            for (o in 0 until n / 8) {
-                road.at((target + o) * step, p)
-                if (abs(p[2]) > 0.985f || abs(p[3]) > 0.985f) { best = target + o; break }
-            }
-            truckSpots.add(best % n)
+        // signed curvature (+ = turning left), from the tangent change over 12 m
+        fun curv(s: Float): Float {
+            road.at(s - 6f, p); val ax = p[2]; val az = p[3]
+            road.at(s + 6f, p); val bx = p[2]; val bz = p[3]
+            return -(ax * bz - az * bx) / 12f
         }
-        fun nearTruck(i: Int) = truckSpots.any { val d = abs(i - it); min(d, n - d) < 14 }
-
+        fun strip(o0: Float, o1: Float, y: Float, color: Int, emit: Float = 0f) {
+            val nx = -p[3]; val nz = p[2]; val nx2 = -q[3]; val nz2 = q[2]
+            m.quad(p[0] + nx * o0, y, p[1] + nz * o0, p[0] + nx * o1, y, p[1] + nz * o1,
+                q[0] + nx2 * o1, y, q[1] + nz2 * o1, q[0] + nx2 * o0, y, q[1] + nz2 * o0, color, emit)
+        }
         for (i in 0 until n) {
             road.at(i * step, p); road.at((i + 1) * step, q)
-            val nx = -p[3]; val nz = p[2]; val nx2 = -q[3]; val nz2 = q[2]
-            m.quad(p[0] - nx * 4.5f, 0.03f, p[1] - nz * 4.5f, p[0] + nx * 4.5f, 0.03f, p[1] + nz * 4.5f,
-                q[0] + nx2 * 4.5f, 0.03f, q[1] + nz2 * 4.5f, q[0] - nx2 * 4.5f, 0.03f, q[1] - nz2 * 4.5f,
-                if (i % 2 == 0) 0x3A3D42 else 0x36393E)
-            if (i % 4 < 2) m.quad(p[0] - nx * 0.08f, 0.04f, p[1] - nz * 0.08f, p[0] + nx * 0.08f, 0.04f, p[1] + nz * 0.08f,
-                q[0] + nx2 * 0.08f, 0.04f, q[1] + nz2 * 0.08f, q[0] - nx2 * 0.08f, 0.04f, q[1] - nz2 * 0.08f, 0xF2D14B, emit = 0.3f)
-            if (!nearTruck(i)) for (side in floatArrayOf(-5.3f, 5.3f)) {
-                val ax = p[0] + nx * side; val az = p[1] + nz * side; val bx = q[0] + nx2 * side; val bz = q[1] + nz2 * side
+            strip(-rw / 2, rw / 2, 0.03f, if (i % 2 == 0) 0x3A3D42 else 0x36393E)
+            val c = curv(i * step)
+            val corner = abs(c) > 0.025f
+            for (side in floatArrayOf(-1f, 1f)) {
+                if (corner) strip(side * rw / 2, side * (rw / 2 + 1f), 0.045f, if ((i / 2) % 2 == 0) 0xD8262B else 0xF2F2F2)   // kerbs
+                else strip(side * (rw / 2 - 0.35f), side * (rw / 2 - 0.2f), 0.04f, 0xF2F2F2)                                  // edge line
+            }
+            // tyre walls on the outside of the bends, guard rails elsewhere
+            val nx = -p[3]; val nz = p[2]
+            if (corner && i % 3 == 0) {
+                val out = -Math.signum(c) * (rw / 2 + 4.5f)
+                val tx = p[0] + nx * out; val tz = p[1] + nz * out
+                m.prism(tx, 0f, tz, 0.45f, 0.95f, 8, 0x1E1E20)
+                m.prism(tx, 0.95f, tz, 0.45f, 0.08f, 8, if ((i / 3) % 2 == 0) 0xE8E8E8 else 0xD8262B)
+                k.col(tx - 0.45f, 0f, tz - 0.45f, tx + 0.45f, 1.03f, tz + 0.45f)
+            } else if (!corner) for (side in floatArrayOf(-1f, 1f)) {
+                val o = side * (rw / 2 + 3.5f); val nx2 = -q[3]; val nz2 = q[2]
+                val ax = p[0] + nx * o; val az = p[1] + nz * o; val bx = q[0] + nx2 * o; val bz = q[1] + nz2 * o
                 m.quad(ax, 0.5f, az, bx, 0.5f, bz, bx, 0.78f, bz, ax, 0.78f, az, 0xB8BEC4)
                 if (i % 6 == 0) k.solid(ax, 0f, az, 0.15f, 0.8f, 0.15f, 0x7A7F85)
             }
-            if (i % 9 == 0) {
-                val side = if ((i / 9) % 2 == 0) 14f else -14f
-                k.tree(p[0] + nx * side, p[1] + nz * side, 6f + (i % 5))
-            }
         }
 
-        // Low bridge arches over the road
-        for ((bi, f) in floatArrayOf(0.15f, 0.45f, 0.75f).withIndex()) {
-            road.at(n * f * step, p)
+        // Gantries over the track: fly under them cleanly (start/finish, back straight, S-bend exit)
+        for ((gi, f) in floatArrayOf(0.13f, 0.62f, 0.45f).withIndex()) {
+            road.at(road.length * f, p)
             val nx = -p[3]; val nz = p[2]
-            for (side in floatArrayOf(-6.2f, 6.2f)) k.solid(p[0] + nx * side, 0f, p[1] + nz * side, 1.4f, 5.6f, 1.4f, 0x9C8F7A)
+            for (side in floatArrayOf(-1f, 1f)) k.solid(p[0] + nx * side * 7.2f, 0f, p[1] + nz * side * 7.2f, 0.7f, 5.8f, 0.7f, 0x5A5F66)
             val yawDeg = Math.toDegrees(atan2(-nz, nx).toDouble()).toFloat()
-            m.at(p[0], 4.6f, p[1], yawDeg) { m.box(0f, 0f, 0f, 14f, 1f, 2f, 0xA89A82); m.box(0f, 1f, 0f, 14f, 0.2f, 2.2f, 0x7E705C) }
-            val ex = abs(nx) * 7f + abs(nz) * 1f; val ez = abs(nz) * 7f + abs(nx) * 1f
-            k.col(p[0] - ex, 4.6f, p[1] - ez, p[0] + ex, 5.8f, p[1] + ez)
+            m.at(p[0], 4.8f, p[1], yawDeg) {
+                m.box(0f, 0f, 0f, 15f, 1f, 0.8f, if (gi == 0) 0xF2F2F2 else 0xD8262B)
+                if (gi == 0) for (j in 0 until 15) m.box(-7f + j, 0.25f, -0.42f, 0.5f, 0.5f, 0.02f, 0x111111)   // chequered band
+            }
+            val ex = abs(nx) * 7.5f + abs(nz) * 0.4f; val ez = abs(nz) * 7.5f + abs(nx) * 0.4f
+            k.col(p[0] - ex, 4.8f, p[1] - ez, p[0] + ex, 5.8f, p[1] + ez)
             val axis = if (abs(p[2]) > abs(p[3])) 0 else 2
-            val gx = if (axis == 0) 1.2f else 4.5f; val gz = if (axis == 0) 4.5f else 1.2f
-            k.gap(p[0] - gx, 0f, p[1] - gz, p[0] + gx, 4.5f, p[1] + gz, "Bridge ${bi + 1}", axis)
+            val gx = if (axis == 0) 0.9f else 6.8f; val gz = if (axis == 0) 6.8f else 0.9f
+            k.gap(p[0] - gx, 0f, p[1] - gz, p[0] + gx, 4.8f, p[1] + gz, if (gi == 0) "Start / Finish" else "Gantry ${gi + 1}", axis)
         }
 
-        // Parked trucks with threading gaps between them
-        for ((ti, idx) in truckSpots.withIndex()) {
-            road.at(idx * step, p)
-            val alongX = abs(p[2]) > abs(p[3])
-            val dx = if (alongX) Math.signum(p[2]) else 0f; val dz = if (alongX) 0f else Math.signum(p[3])
-            val nx = -dz; val nz = dx
-            val yaw = Math.toDegrees(atan2(-dx, -dz).toDouble()).toFloat()
-            for (j in -1..1) {
-                val off = j * 9.5f
-                val cx = p[0] + dx * off + nx * 7.6f; val cz = p[1] + dz * off + nz * 7.6f
-                m.at(cx, 0f, cz, yaw) { m.truck(intArrayOf(0xD9D9D9, 0x2E6FD0, 0xE0A020)[(ti + j + 3) % 3]) }
-                if (alongX) k.col(cx - 3.6f, 0f, cz - 1.25f, cx + 3.6f, 3.2f, cz + 1.25f)
-                else k.col(cx - 1.25f, 0f, cz - 3.6f, cx + 1.25f, 3.2f, cz + 3.6f)
-                if (j < 1) {
-                    val gx = p[0] + dx * (off + 4.75f) + nx * 7.6f; val gz = p[1] + dz * (off + 4.75f) + nz * 7.6f
-                    if (alongX) k.gap(gx - 1.1f, 0f, gz - 1.2f, gx + 1.1f, 3.2f, gz + 1.2f, "Truck gap", 2)
-                    else k.gap(gx - 1.2f, 0f, gz - 1.1f, gx + 1.2f, 3.2f, gz + 1.1f, "Truck gap", 0)
+        // Grandstand along the main straight (outside, facing the track), with a crowd
+        val shirts = intArrayOf(0xE63946, 0x2A9D8F, 0xF4A261, 0x457B9D, 0xFFFFFF, 0xE9C46A)
+        for (row in 0 until 5) {
+            val zz = 33f + row * 1.6f; val yy = row * 0.8f
+            k.solidMM(-45f, 0f, zz - 0.8f, 45f, yy + 0.45f, zz + 0.8f, 0xB0B4B8)
+            var x = -44f
+            while (x < 44f) {
+                if (((x * 3).toInt() + row * 5) % 4 != 0) m.person(x, zz - 0.1f, 0f, shirts[((x * 7).toInt() + row).mod(shirts.size)], y = yy, seated = true)
+                x += 1.1f
+            }
+        }
+        k.solidMM(-46f, 0f, 41.5f, 46f, 8f, 42.5f, 0x8A8F96)          // back wall
+        m.boxMinMax(-47f, 8f, 31f, 47f, 8.3f, 43f, 0xD8262B)           // roof
+        for (x in floatArrayOf(-46f, 0f, 46f)) k.solid(x, 0f, 31.5f, 0.4f, 8f, 0.4f, 0x8A8F96)
+        // light towers around the circuit
+        for ((lx, lz) in listOf(-95f to -40f, 95f to -40f, 0f to -75f, -95f to 30f, 95f to 30f)) {
+            k.pillar(lx, lz, 0.35f, 16f, 0x9AA0A6)
+            m.box(lx, 16f, lz, 3f, 1.2f, 0.6f, 0xFFF6D0, emit = 1f)
+        }
+
+        // Four cars drifting in a train (slip angle grows with the bend, the lead car sets the pace):
+        // the sports car leads, then the Suzuki Every, the Asia Towner and the Daihatsu Hijet.
+        val order = listOf("sportscar", "every", "towner", "hijet")
+        val colors = intArrayOf(0xE8322E, 0xE6DCC2, 0x2E7BE8, 0xECECE6)
+        var s0 = 30f; var lastT = -1f
+        val beta = FloatArray(order.size)
+        val tmp = FloatArray(4)
+        for ((nCar, name) in order.withIndex()) {
+            val model = CarModels.cars[name]
+            val half = model?.let { max(1.2f, it.length * 0.37f) } ?: 1.6f
+            val tall = model?.height ?: 1.25f
+            val move: (Float, Pose, Aabb?) -> Unit = { t, pose, col ->
+                if (nCar == 0) {   // the lead car advances the shared pace once per frame: slower into tight bends
+                    val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                    lastT = t
+                    val vmax = if (carsFast) 24f else 15f; val vmin = if (carsFast) 12f else 8f
+                    s0 += (vmax - (vmax - vmin) * min(1f, abs(curv(s0 + 8f)) / 0.07f)) * dt
                 }
+                val s = s0 - nCar * 9f
+                road.at(s, tmp)
+                val want = (curv(s) * 12f).coerceIn(-0.8f, 0.8f)
+                beta[nCar] += (want - beta[nCar]) * 0.06f
+                val wide = -beta[nCar] * 1.8f + 0.5f * nCar * Math.signum(beta[nCar])
+                pose.x = tmp[0] - tmp[3] * wide; pose.z = tmp[1] + tmp[2] * wide
+                pose.yaw = Math.toDegrees((atan2(-tmp[2], -tmp[3]) + beta[nCar]).toDouble()).toFloat()
+                col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, tall, pose.z + half)
             }
+            if (model != null) k.dynamicMesh(model.tris, animate = move)
+            else k.dynamic(collider = true, build = { car(colors[nCar]) }, animate = move)
         }
-
-        // Two drift/sports cars on the spline
-        val colors = intArrayOf(0xE8322E, 0x2E7BE8)
-        for (i in 0..1) {
-            var dist = 45f + i * 22f
-            var lastT = -1f
-            val tmp = FloatArray(4)
-            k.dynamic(collider = true, build = { car(colors[i]) }) { t, pose, col ->
-                val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
-                lastT = t
-                dist += dt * (if (carsFast) 24f else 13f) * (1f + 0.06f * i)
-                road.at(dist, tmp)
-                val lane = if (i == 0) -2f else 2f
-                val drift = 0.8f * sin(t * 0.9f + i * 2f)
-                pose.x = tmp[0] - tmp[3] * (lane + drift); pose.z = tmp[1] + tmp[2] * (lane + drift)
-                pose.yaw = Math.toDegrees(atan2(-tmp[2], -tmp[3]).toDouble()).toFloat() + drift * 6f
-                col!!.set(pose.x - 1.6f, 0f, pose.z - 1.6f, pose.x + 1.6f, 1.25f, pose.z + 1.6f)
-            }
-        }
-        road.at(15f, p)
+        road.at(road.length - 14f, p)           // start behind the last car
         return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), DAY, drone = "avata", targets = k.dyn.toList())
     }
 
@@ -1128,7 +1152,8 @@ object Scenarios {
             val hx = if (axis == 0) 1.2f else 5.5f; val hz = if (axis == 0) 5.5f else 1.2f
             k.gap(p[0] - hx, 0f, p[1] - hz, p[0] + hx, 5.5f, p[1] + hz, "Gantry ${gi + 1}", axis)
         }
-        // two neon cars drifting through the bends (slip angle grows with the bend, lead car sets the pace)
+        // three neon cars drifting through the bends (slip angle grows with the bend, lead car sets the pace):
+        // Mark's sports car leads, the Towner and the Hijet follow (box cars if the models are missing)
         val carBuild: LowPolyMeshBuilder.() -> Unit = {
             fun part(w: Float, h: Float, d: Float, x: Float, y: Float, z: Float) {
                 box(x, y - h / 2, z, w, h, d, NEON_FILL)
@@ -1141,11 +1166,14 @@ object Scenarios {
         }
         val vmax = 25f; val vmin = 13f
         var s0 = 40f; var lastT = -1f
-        val beta = FloatArray(2)
+        val beta = FloatArray(3)
         val tmp = FloatArray(4)
         val cars = ArrayList<DynamicObject>()
-        for (nCar in 0..1) {
-            k.dynamic(collider = true, build = carBuild) { t, pose, col ->
+        for (nCar in 0..2) {
+            val model = CarModels.cars[CarModels.NAMES[nCar]]
+            val half = model?.let { max(1.2f, it.length * 0.37f) } ?: 1.6f
+            val tall = model?.height ?: 1.3f
+            val move: (Float, Pose, Aabb?) -> Unit = { t, pose, col ->
                 if (nCar == 0) {   // the lead car advances the shared pace once per frame
                     val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
                     lastT = t
@@ -1156,11 +1184,15 @@ object Scenarios {
                 road.at(s, tmp)
                 val want = (curv(s) * 11f).coerceIn(-0.75f, 0.75f)
                 beta[nCar] += (want - beta[nCar]) * 0.06f
-                val wide = -beta[nCar] * 1.6f + (if (nCar == 1) 0.6f * Math.signum(beta[nCar]) else 0f)
+                val wide = -beta[nCar] * 1.6f + 0.6f * nCar * Math.signum(beta[nCar])
                 pose.x = tmp[0] - tmp[3] * wide; pose.z = tmp[1] + tmp[2] * wide
                 pose.yaw = Math.toDegrees((atan2(-tmp[2], -tmp[3]) + beta[nCar]).toDouble()).toFloat()
-                col!!.set(pose.x - 1.6f, 0f, pose.z - 1.6f, pose.x + 1.6f, 1.3f, pose.z + 1.6f)
+                col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, tall, pose.z + half)
             }
+            if (model != null) {
+                val (tris, lines) = CarModels.holo(model, NEON_FILL, NEON_G)
+                k.dynamicMesh(tris, lines, animate = move)
+            } else k.dynamic(collider = true, build = carBuild, animate = move)
             cars.add(k.dyn.last())
         }
         road.at(18f, p)
@@ -1168,3 +1200,6 @@ object Scenarios {
             drone = "avata", targets = cars, thirdPersonDefault = true)
     }
 }
+
+/** The drone a level starts with: the Neo for its holo gap run, the Avata everywhere else (same feel as before). */
+val Scenario.defaultDrone get() = if (this == Scenario.HOLO_GAPS) DroneKind.NEO else DroneKind.AVATA
