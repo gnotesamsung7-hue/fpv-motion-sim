@@ -244,7 +244,7 @@ Tap **Share link** to send it in a message.
 
 ## If something goes wrong
 
-- If the app won't install, delete the old version first, then install again.
+- If the app won't install, delete the old version first, then install again. You need to do this once when moving to 2.2.1. After that, updates install over the old app and keep your settings.
 - If your phone blocks the install, allow installs from your browser or Files app.
 - If the phones can't connect, check they are on the same Wi-Fi or hotspot.
 - If they still can't connect, tap **Type sim IP** and type the number shown.
@@ -260,6 +260,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.2.0 – 23 December 2026
+Gabriel FPV Sim 2.2.1 – 23 December 2026
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

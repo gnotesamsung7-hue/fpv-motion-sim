@@ -44,6 +44,11 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.2.1 (23 Dec 2026): fixed signing key
+- APK is now signed with Mark's own fixed key (alias `fpvsim`) from GitHub Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Key and passwords are only in his Secrets folder (personal laptop + USB backup) and GitHub Secrets, never in the repo.
+- Builds up to 8 (v2.2.0) used a throwaway debug key per run, so moving to 2.2.1 needs one uninstall (loses saved settings). From 2.2.1 on, updates install over the old app.
+- No code changes. versionCode 8.
+
 ## v2.2.0 (23 Dec 2026): Car Chase race setup, Quezon City level
 - **Race Setup** button (Car Chase only): tick which cars run (sports car, Suzuki Every, Asia Towner, Daihatsu Hijet), number of cars 1-8 (picked cars repeat in order), and time of day Day / Golden Hour / Night. Golden Hour is the default. Saved in prefs `chaseCars`, `chaseCount`, `chaseTime`; Start rebuilds the level (`renderer.rebuildScene`), so the flight restarts.
 - Uses the existing GOLDEN and NIGHT lighting (sky, fog, sun). Night adds amber marker lights along both track edges every ~9 m.
