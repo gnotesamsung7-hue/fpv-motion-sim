@@ -14,6 +14,7 @@ enum class Scenario(val label: String) {
     GAPS("Gaps"), CAR_CHASE("Car Chase"), WEDDING("Wedding"), REAL_ESTATE("Real Estate"),
     CONCERT("Concert"), SKATEPARK("Skatepark"), RESORT("Resort"), ARENA("Arena"),
     HOLO_GAPS("Holo Gap Run (Neo)"), HOLO_CHASE("Holo Drift Chase (Avata)"),
+    QC_CIRCLE("Quezon City: Memorial Circle"),
 }
 
 enum class GapTier(val label: String, val clearance: Float) {
@@ -40,6 +41,8 @@ class DynamicObject(
     fun update(t: Float) = animate(t, pose, collider)
 }
 
+enum class ChaseTime(val label: String) { DAY("Day"), GOLDEN("Golden Hour"), NIGHT("Night") }
+
 class SceneEnv(
     val skyTop: Int, val skyHorizon: Int, val fog: Int, val fogDensity: Float,
     val sunDir: FloatArray, val sun: Int, val ambient: Int,
@@ -61,6 +64,7 @@ class SceneData(
 )
 
 private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
+private val CITY_DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0018f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)   // DAY with lighter haze: see across the city
 private val GOLDEN = SceneEnv(0x5D6FA8, 0xFFB476, 0xF2B07C, 0.0022f, floatArrayOf(-0.75f, 0.22f, -0.6f), 0xFFC488, 0x80687A)
 private val NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0120f, floatArrayOf(0.3f, 0.7f, 0.3f), 0x5866A0, 0x2E3050)
 private val NEON = SceneEnv(0x010208, 0x0B1235, 0x060A1C, 0.0100f, floatArrayOf(0.2f, 0.9f, 0.4f), 0x4A5A90, 0x262A48)
@@ -310,6 +314,10 @@ class RoadSpline(ctrl: List<FloatArray>, val samples: Int = 800) {
 
 object Scenarios {
     @Volatile var carsFast = false
+    // Car Chase race setup: which cars run (the train repeats them in this order), how many, and the time of day
+    @Volatile var chaseCars: List<String> = listOf("sportscar", "every", "towner", "hijet")
+    @Volatile var chaseCount = 4
+    @Volatile var chaseTime = ChaseTime.GOLDEN
 
     fun build(s: Scenario, tier: GapTier): SceneData = when (s) {
         Scenario.GAPS -> gapCourse(tier)
@@ -322,6 +330,51 @@ object Scenarios {
         Scenario.ARENA -> arena()
         Scenario.HOLO_GAPS -> holoGapRun()
         Scenario.HOLO_CHASE -> holoDriftChase()
+        Scenario.QC_CIRCLE -> qcCircle()
+    }
+
+    // ------------------------------------------------------------------ Quezon City: Memorial Circle (real map)
+    /** 1.4 x 0.9 km of Quezon City around the Memorial Circle, from OpenStreetMap (map data © OpenStreetMap contributors). */
+    private fun qcCircle(): SceneData {
+        val k = Kit(); val m = k.m
+        m.ground(-1400f, -1400f, 1400f, 1400f, 0f, 0xD6DEC8)
+        val city = CityModels.qcCircle
+        if (city != null) {
+            m.raw(city.mesh)
+            k.colliders.addAll(city.colliders)
+        }
+        // Quezon Memorial Shrine, its plaza and the QC sign: Blender model (models/city/make_qc_shrine.py)
+        // on the spot OpenStreetMap gives the shrine (its OSM outlines are left out of the city file)
+        CityModels.qcShrine?.let { CityModels.placed(it, -253.7f, 83.83f) }?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
+        // Traffic on Elliptical Road (one-way, counter-clockwise): three Suzuki Every minivans, the sports car, Towner and Hijet
+        city?.let { CityModels.path(it, "Elliptical Road") }?.let { (pts, _) -> traffic(k, pts) }
+        // Start on the path south of the Quezon Memorial Shrine, facing north toward it (QC sign in front)
+        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), CITY_DAY, drone = "avata")
+    }
+
+    /** Cars driving round a closed road from the city file, each in its own lane at a steady speed (same lane, same speed: no overtaking). */
+    private fun traffic(k: Kit, pts: List<FloatArray>) {
+        val road = RoadSpline(pts, 1000)
+        val order = listOf("every", "sportscar", "every", "towner", "every", "hijet")
+        val lane = floatArrayOf(-8.2f, -4.9f, -1.6f, 1.6f, 4.9f, 8.2f)     // across the 8-lane road
+        val speed = floatArrayOf(11f, 10f, 9f, 9f, 8f, 7f)                 // m/s, faster on the inside (40-25 km/h)
+        for ((i, name) in order.withIndex()) {
+            val model = CarModels.cars[name] ?: continue
+            val l = i % lane.size
+            var dist = road.length * i / order.size
+            var lastT = -1f
+            val tmp = FloatArray(4)
+            val half = max(1.2f, model.length * 0.37f)
+            k.dynamicMesh(model.tris) { t, pose, col ->
+                val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                lastT = t
+                dist += speed[l] * dt
+                road.at(dist, tmp)
+                pose.x = tmp[0] - tmp[3] * lane[l]; pose.z = tmp[1] + tmp[2] * lane[l]
+                pose.yaw = Math.toDegrees(atan2(-tmp[2], -tmp[3]).toDouble()).toFloat()
+                col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, model.height, pose.z + half)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ Gap practice course
@@ -505,12 +558,22 @@ object Scenarios {
             k.pillar(lx, lz, 0.35f, 16f, 0x9AA0A6)
             m.box(lx, 16f, lz, 3f, 1.2f, 0.6f, 0xFFF6D0, emit = 1f)
         }
+        // At night: amber marker lights along the track edges so the circuit shows in the dark
+        if (chaseTime == ChaseTime.NIGHT) for (i in 0 until n step 18) {
+            road.at(i * step, p)
+            for (side in floatArrayOf(-1f, 1f)) {
+                val o = side * (rw / 2 + 1.6f)
+                m.box(p[0] - p[3] * o, 0.05f, p[1] + p[2] * o, 0.25f, 0.18f, 0.25f, 0xFFB347, emit = 1f)
+            }
+        }
 
-        // Four cars drifting in a train (slip angle grows with the bend, the lead car sets the pace):
-        // the sports car leads, then the Suzuki Every, the Asia Towner and the Daihatsu Hijet.
-        val order = listOf("sportscar", "every", "towner", "hijet")
-        val colors = intArrayOf(0xE8322E, 0xE6DCC2, 0x2E7BE8, 0xECECE6)
-        var s0 = 30f; var lastT = -1f
+        // The chosen cars drift in a train 9 m apart (slip angle grows with the bend, the lead car sets the pace).
+        // Default: the sports car leads, then the Suzuki Every, the Asia Towner and the Daihatsu Hijet.
+        val picked = chaseCars.ifEmpty { listOf("sportscar", "every", "towner", "hijet") }
+        val count = chaseCount.coerceIn(1, 8)
+        val order = List(count) { picked[it % picked.size] }
+        val paint = mapOf("sportscar" to 0xE8322E, "every" to 0xE6DCC2, "towner" to 0x2E7BE8, "hijet" to 0xECECE6)
+        var s0 = 30f + 9f * (count - 1); var lastT = -1f
         val beta = FloatArray(order.size)
         val tmp = FloatArray(4)
         for ((nCar, name) in order.withIndex()) {
@@ -534,10 +597,11 @@ object Scenarios {
                 col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, tall, pose.z + half)
             }
             if (model != null) k.dynamicMesh(model.tris, animate = move)
-            else k.dynamic(collider = true, build = { car(colors[nCar]) }, animate = move)
+            else k.dynamic(collider = true, build = { car(paint[name] ?: 0xE8322E) }, animate = move)
         }
         road.at(road.length - 14f, p)           // start behind the last car
-        return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), DAY, drone = "avata", targets = k.dyn.toList())
+        val env = when (chaseTime) { ChaseTime.DAY -> DAY; ChaseTime.GOLDEN -> GOLDEN; ChaseTime.NIGHT -> NIGHT }
+        return k.finish(Scenario.CAR_CHASE, floatArrayOf(p[0], 3f, p[1], atan2(p[2], -p[3])), env, drone = "avata", targets = k.dyn.toList())
     }
 
     // ------------------------------------------------------------------ Outdoor wedding (cliffside garden)

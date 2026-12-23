@@ -44,6 +44,21 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.2.0 (23 Dec 2026): Car Chase race setup, Quezon City level
+- **Race Setup** button (Car Chase only): tick which cars run (sports car, Suzuki Every, Asia Towner, Daihatsu Hijet), number of cars 1-8 (picked cars repeat in order), and time of day Day / Golden Hour / Night. Golden Hour is the default. Saved in prefs `chaseCars`, `chaseCount`, `chaseTime`; Start rebuilds the level (`renderer.rebuildScene`), so the flight restarts.
+- Uses the existing GOLDEN and NIGHT lighting (sky, fog, sun). Night adds amber marker lights along both track edges every ~9 m.
+- Train start moves forward with more cars, so the drone still starts ~44 m behind the last car.
+- Not synced in co-op: each phone uses its own race setup.
+- **New level: Quezon City: Memorial Circle** (`Scenario.QC_CIRCLE`, added at the end of the enum). Built with the new **osm-city-builder** skill from Mark's OpenStreetMap export (`models/city/qc_circle.osm`, 14.6476-14.6556 N, 121.0442-121.0569 E): 1.37 x 0.88 km, 1,490 buildings, 574 roads, 1,100 wide shade trees, ~47k triangles, 9,574 box colliders (plus the shrine). Asset `assets/qc_circle.fpvsim.bin` (FPVC v2, 3.1 MB), loaded by `CityModels` (Cities.kt) before levels build. Script `models/city/osm_city.py`, plus `qc_circle.glb` and `qc_circle_top.png`.
+  - Quezon Memorial Shrine is a Blender model, `models/city/make_qc_shrine.py` (→ `qc_shrine.glb`, `.blend`, and `assets/qc_shrine.fpvsim.bin`, same FPVC v2 format as the city, ~2k triangles, 22 colliders), loaded by `CityModels.qcShrine` and placed at (-253.7, 83.83). Made from Mark's drone video (Recording_2026-12-23) on the spot OSM gives it (the video confirms it stands west of the Liwasang Aurora plaza, not at the circle's centre): three tapered white 66 m pylons as open frames with cross bars and cap blocks, ring beam at 55-60 m, bronze angels on top (robe, head, raised wings, wreath; to ~73 m), drum with slit windows, 3-step white triangular platform with stairs and dark plaques, red-brick six-point star plaza on dry grass, 3 fountains. Its OSM outlines are left out with `--skip`, and `--clear` keeps trees off the plaza.
+  - Big "QC" letters sign (blue Q with a red tail, red C, Blender text on a white base) on the plaza, 19 m in front of the start, from the TikTok walk-through; part of the same Blender model. Start at (-251, 3, 135) facing north.
+  - **Traffic on Elliptical Road**: 6 vehicles (3 Suzuki Every minivans, the sports car, Asia Towner, Daihatsu Hijet) drive the one-way 8-lane loop counter-clockwise (right-hand traffic), each in its own lane at a steady 25-40 km/h, spaced evenly round the 1.95 km loop. Path = Elliptical Road centre line saved in the city file by `osm_city.py --paths` (driving direction kept from the one-way ways), read by `CityModels.path()`, driven by `Scenarios.traffic()`. Solid (box colliders). Traffic adds ~69k vertices (level total ~217k, under the holo levels).
+  - Trees are now kept off the full road width (segment distance to each road ribbon + 1.5 m), not just near road nodes.
+  - The 150 m communication tower (north-west) is now red-and-white banded like the real one in the video; the physics ceiling is 120 m.
+  - Lighter haze (CITY_DAY, fog 0.0018). HUD shows "Map data © OpenStreetMap contributors" on this level (ODbL); also in Credits, guide, README.
+  - Re-run: `python3 models/city/osm_city.py models/city/qc_circle.osm --out out --name qc_circle --skip w5137720,w582383884,w582383885,w582383886,w582383887,w582383888 --clear="-253.7,83.8,72" --paths "Elliptical Road"`, copy the .fpvsim.bin to assets.
+  - Ideas from the videos not built yet: playgrounds, plant-nursery stalls, flag-lined walkway, MRT-7 construction in the Commonwealth median, traffic on the avenues (Commonwealth, Quezon Ave, East/North Ave).
+
 ## v2.1.0 (19 Dec 2026): DJI Avata 360, drone picker, 360 mode + Reframe
 - New drone **DJI Avata 360**, modelled (no scan exists): `models/avata360/make_avata360.py` (Blender 5 Python, re-run to change it), `avata360.glb`, `avata360.blend`. App asset `app/src/main/assets/avata360.json` is written by the same script.
   - Size from DJI specs 246 x 199 x 55.5 mm. 3,764 triangles. Colours: graphite body, lighter battery, app cyan accent on lights and lens rings.
@@ -96,6 +111,7 @@ Source of truth for decisions. Update on every change.
 ## Not tested yet
 - v2.0.0 on a phone: holo levels frame rate (~200k vertices), title hologram, boot animation, tap effects, themes, sounds.
 - v2.1.0 on a phone: Avata 360 look-drag and pinch feel, Reframe replay and recording, gimbal twist animation, drone picker per level.
+- v2.2.0 on a phone: Race Setup dialog, frame rate with 8 cars, how Golden Hour and Night look; Quezon City frame rate (125k vertices, 8k colliders).
 - Phone controller on real phones (Wi-Fi latency, sensor feel, hotspot discovery).
 - The Gradle/APK build itself (first Actions run), real phone, USB OTG with the controller, GL shaders on a GPU,
   MP4 recording, two-phone co-op, mic recording, in-app ZXing QR.

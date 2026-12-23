@@ -64,11 +64,30 @@ Type the number shown on the other phone under **Menu → Phone Controller**.
 Tap the level name at the top of the flight screen. A list opens.
 
 - **Gaps**: fly through wall slits, under tables, through shelves, trees and moving gates.
-- **Car Chase**: a short drift circuit. Four cars drift through every corner: a red sports car, a cream Suzuki Every, a blue Asia Towner and a white Daihatsu Hijet. Fly under the 3 gantries.
+- **Car Chase**: a short drift circuit. The cars drift through every corner: a red sports car, a cream Suzuki Every, a blue Asia Towner and a white Daihatsu Hijet. Fly under the 3 gantries. You choose the cars and the time of day (see below).
 - **Wedding**, **Real Estate**, **Concert**, **Skatepark**, **Resort**: practice smooth shots at events.
 - **Arena**: glowing racing gates and towers.
 - **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
 - **Holo Drift Chase (Avata)**: chase the sports car, Towner and Hijet, in neon, drifting around a track. Fly under the 5 bridges.
+- **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road. Buildings, roads, parks and trees come from OpenStreetMap.
+
+## Set up the race (Car Chase)
+
+In **Car Chase**, tap **Race Setup** at the top.
+
+1. Under **Cars that run**, tick the cars you want.
+2. Drag the **Number of cars** slider. You can have 1 to 8 cars.
+3. Under **Time of day**, tap **Day**, **Golden Hour** or **Night**.
+4. Tap **Start**. The race starts again with your setup.
+
+If you want more cars than you ticked, the ticked cars repeat in the line.
+For example, tick the Every and the Hijet and pick 6. You get Every, Hijet, Every, Hijet, Every, Hijet.
+
+**Golden Hour** is the warm, low sun just before sunset. It is the first choice.
+At **Night**, small orange lights mark the track edges.
+The app remembers your setup.
+
+Tap **Cars: Slow** or **Cars: Fast** to change how fast the cars go.
 
 ## Pick your drone
 
@@ -219,6 +238,8 @@ Tap **Share link** to send it in a message.
 - Use **Behind** view to learn the lines. Then switch to **FPV**.
 - Tap **Reset Position** to start a level again.
 - Try the **Neo** in **Tight** gaps. It is the smallest drone.
+- In Quezon City, climb to about 60 m. Fly between the three towers of the shrine, just under the angels.
+- Follow a minivan round Elliptical Road at 5 to 10 m. The cars are solid, so keep your distance.
 - In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
 
 ## If something goes wrong
@@ -235,7 +256,10 @@ Tap **Share link** to send it in a message.
 - If dragging does not move the camera, check you picked **Avata 360** and **Cam: 360°**.
 - If **Reframe** says to fly first, fly at least one second in **360°** mode.
 - If the camera view looks stuck sideways, double-tap the screen.
+- If no car is ticked in **Race Setup**, all four cars run.
 
 ## Version
 
-Gabriel FPV Sim 2.1.0 – 19 December 2026
+Gabriel FPV Sim 2.2.0 – 23 December 2026
+
+Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

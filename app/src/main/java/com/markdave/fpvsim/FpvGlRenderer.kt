@@ -145,7 +145,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     init {
         Thread {
-            CarModels.load { n -> context.assets.open(n).bufferedReader().readText() }   // chase cars first: levels wait for them
+            CityModels.load { n -> context.assets.open(n).readBytes() }
+            CarModels.load { n -> context.assets.open(n).bufferedReader().readText() }   // city and chase cars first: levels wait for them
             val out = HashMap<String, DroneModel>()
             for (n in DroneKind.values().map { it.key }) {
                 try { out[n] = DroneModel.parse(context.assets.open("$n.json").bufferedReader().readText()) } catch (_: Exception) {}
@@ -285,9 +286,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     }
 
     // ---------------------------------------------------------------- scene management
+    @Volatile var rebuildScene = false      // set after the Car Chase race setup changes
+
     private fun ensureScene() {
         val s = requestedScenario; val t = requestedTier
-        if (builtScenario == s && (s != Scenario.GAPS || builtTier == t)) return
+        if (!rebuildScene && builtScenario == s && (s != Scenario.GAPS || builtTier == t)) return
+        rebuildScene = false
         if (!CarModels.tried) return      // the chase cars are still loading (a moment after start)
         val data = Scenarios.build(s, t)
         solidMesh?.release(); glowMesh?.release(); skyMesh?.release()

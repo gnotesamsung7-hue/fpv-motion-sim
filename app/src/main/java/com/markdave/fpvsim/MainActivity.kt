@@ -55,6 +55,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private lateinit var recBtn: Button
     private lateinit var viewBtn: Button
     private lateinit var droneBtn: Button
+    private lateinit var raceBtn: Button
     private lateinit var camBtn: Button
     private lateinit var reframeBtn: Button
     private lateinit var reframeBar: View
@@ -100,6 +101,9 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         renderer.requestedTier = GapTier.values()[prefs.getInt("tier", 1).coerceIn(0, 2)]
         renderer.rateMode = RateMode.values()[prefs.getInt("rate", 1).coerceIn(0, 2)]
         Scenarios.carsFast = prefs.getBoolean("carsFast", false)
+        prefs.getString("chaseCars", null)?.let { saved -> Scenarios.chaseCars = saved.split(",").filter { it in CarModels.NAMES } }
+        Scenarios.chaseCount = prefs.getInt("chaseCount", 4)
+        Scenarios.chaseTime = ChaseTime.values()[prefs.getInt("chaseTime", ChaseTime.GOLDEN.ordinal).coerceIn(0, 2)]
         renderer.thirdPerson = viewPref(renderer.requestedScenario)
         renderer.drone = dronePref(renderer.requestedScenario)
         renderer.cam360 = prefs.getBoolean("cam360", true)
@@ -193,6 +197,8 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
 
         tierBtn = button("") { cycleTier() }
         row.addView(tierBtn)
+        raceBtn = button("Race Setup") { showRaceSetup() }
+        row.addView(raceBtn)
         rateBtn = button("") { cycleRate() }
         row.addView(rateBtn)
         viewBtn = button("") { toggleView() }
@@ -494,6 +500,53 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             .setPositiveButton("Done", null).show()
     }
 
+    /** Car Chase: pick the cars, how many run, and day / golden hour / night. The circuit restarts with the new setup. */
+    private fun showRaceSetup() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(Palette.text); typeface = Typeface.DEFAULT_BOLD; setPadding(0, (10 * dp).toInt(), 0, 0) }
+        val names = mapOf("sportscar" to "Sports car", "every" to "Suzuki Every", "towner" to "Asia Towner", "hijet" to "Daihatsu Hijet")
+        val order = listOf("sportscar", "every", "towner", "hijet")
+        col.addView(label("Cars that run"))
+        val boxes = order.map { key ->
+            android.widget.CheckBox(this).apply { text = names[key]; isChecked = key in Scenarios.chaseCars; setTextColor(Palette.text) }.also { col.addView(it) }
+        }
+        var count = Scenarios.chaseCount.coerceIn(1, 8)
+        val countLabel = label("Number of cars: $count")
+        col.addView(countLabel)
+        col.addView(android.widget.SeekBar(this).apply {
+            max = 7; progress = count - 1
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) { count = p + 1; countLabel.text = "Number of cars: $count" }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { sound.play(SoundEvent.BUTTON) }
+            })
+        })
+        col.addView(TextView(this).apply {
+            text = "More cars than you picked? The picked ones repeat in the line."; textSize = 12f; setTextColor(Palette.subText)
+        })
+        col.addView(label("Time of day"))
+        var time = Scenarios.chaseTime
+        col.addView(android.widget.RadioGroup(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            ChaseTime.values().forEachIndexed { i, t -> addView(android.widget.RadioButton(this@MainActivity).apply { text = t.label; id = 200 + i; setTextColor(Palette.text) }) }
+            check(200 + time.ordinal)
+            setOnCheckedChangeListener { _, id -> sound.play(SoundEvent.BUTTON); time = ChaseTime.values()[id - 200] }
+        })
+        dialog().setTitle("Race Setup").setView(android.widget.ScrollView(this).apply { addView(col) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Start") { _, _ ->
+                val chosen = order.filterIndexed { i, _ -> boxes[i].isChecked }
+                if (chosen.isEmpty()) hud.message("No car picked: all four will run")
+                Scenarios.chaseCars = chosen.ifEmpty { order }
+                Scenarios.chaseCount = count
+                Scenarios.chaseTime = time
+                prefs.edit().putString("chaseCars", Scenarios.chaseCars.joinToString(",")).putInt("chaseCount", count)
+                    .putInt("chaseTime", time.ordinal).apply()
+                renderer.rebuildScene = true
+                sound.play(SoundEvent.START)
+            }.show()
+    }
+
     private fun showTitle(show: Boolean) {
         if (show && renderer.reframe) stopReframe()
         title.visibility = if (show) View.VISIBLE else View.GONE
@@ -569,6 +622,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     }
 
     private fun updateTierButton() {
+        if (::raceBtn.isInitialized) raceBtn.visibility = if (renderer.requestedScenario == Scenario.CAR_CHASE) View.VISIBLE else View.GONE
         when (renderer.requestedScenario) {
             Scenario.GAPS -> { tierBtn.visibility = View.VISIBLE; tierBtn.text = "Gap: ${renderer.requestedTier.label}" }
             Scenario.CAR_CHASE -> { tierBtn.visibility = View.VISIBLE; tierBtn.text = if (Scenarios.carsFast) "Cars: Fast" else "Cars: Slow" }
@@ -617,6 +671,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             updateUsbButton()
             val active = ControllerState.usbActive
             hud.touchEnabled = !active && !RemoteInput.active && !renderer.reframe
+            hud.creditText = if (renderer.requestedScenario == Scenario.QC_CIRCLE) "Map data © OpenStreetMap contributors" else ""
             val d = renderer.drone
             hud.droneText = d.label.uppercase() + when {
                 d != DroneKind.AVATA360 -> ""
@@ -657,6 +712,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                     "DJI Avata 360 model: made from DJI's published size and photos\n" +
                     "Chase cars (sports car, Asia Towner, Daihatsu Hijet): 3D files supplied by Mark Dave\n" +
                     "Suzuki Every-style van: modelled from Mark Dave's pictures\n" +
+                    "Quezon City map data © OpenStreetMap contributors (ODbL), openstreetmap.org/copyright\n" +
                     "Built with Kotlin and OpenGL ES 3.0\n" +
                     "QR codes: ZXing (Apache License 2.0)\n\n" +
                     "Not affiliated with or endorsed by DJI."

@@ -5,7 +5,7 @@ Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over 
 
 **How to use the app: see the [User Guide](USER_GUIDE.md).** This README covers setup (GitHub, building, installing).
 
-Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit), Wedding, Real Estate one-take, Concert,
+Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit: pick the cars, 1-8 of them, Day / Golden Hour / Night), Quezon City: Memorial Circle (real map), Wedding, Real Estate one-take, Concert,
 Skatepark, Beach Resort & Marina, Gate Arena, plus **Holo Gap Run (Neo)** and **Holo Drift Chase (Avata)**
 built from the GabrielFPV portfolio's 3D scans. Fly the DJI Neo, Avata or **Avata 360** in any level; the Avata 360
 has a 360° camera mode (look anywhere while flying) and **Reframe** (replay the flight, pick the angle, record it).
@@ -133,6 +133,11 @@ Share App (QR) · Credits, with the Neo / Avata / Avata 360 hologram on the righ
 
 **Chase cars:** `models/cars/` holds `make_chase_cars.py` (turns the three STL files into the app's car files), `make_every.py` (the modelled Suzuki Every), plus each car's `.glb`
 and `.blend`. Run it the same way with the STL folder and an output folder, then copy the three `.json` files to `app/src/main/assets/`.
+
+**Real places:** `models/city/` holds `osm_city.py` (OpenStreetMap export to 3D city), the Quezon City export `qc_circle.osm`,
+the Blender script for the Quezon Memorial Shrine `make_qc_shrine.py` (with its `.glb` and `.blend`; run with `python3 make_qc_shrine.py out` after `pip install bpy`),
+and the result as `.glb` and a top-view picture. Map data © OpenStreetMap contributors, ODbL (openstreetmap.org/copyright).
+Run `python3 models/city/osm_city.py models/city/qc_circle.osm --out out --name qc_circle --skip w5137720,w582383884,w582383885,w582383886,w582383887,w582383888 --clear="-253.7,83.8,72" --paths "Elliptical Road"` and copy `out/qc_circle.fpvsim.bin` to `app/src/main/assets/`.
 
 **Avata 360 model:** `models/avata360/` holds the Blender script, `.glb` and `.blend`. To change the model, edit
 `make_avata360.py`, run it with Blender's Python (`pip install bpy`, then `python3 make_avata360.py out`) on a personal

@@ -1,0 +1,56 @@
+package com.markdave.fpvsim
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Real places built from OpenStreetMap with the osm-city-builder skill (models/city/osm_city.py):
+ * buildings at their mapped heights, roads, parks, water and trees, plus box colliders.
+ * File: assets/<name>.fpvsim.bin (format FPVC v2, see osm_city.py write_fpvsim). Map data © OpenStreetMap contributors (ODbL).
+ */
+object CityModels {
+    class City(val mesh: FloatArray, val colliders: List<Aabb>, val info: String)
+
+    @Volatile var qcCircle: City? = null; private set
+    @Volatile var qcShrine: City? = null; private set     // Blender model: Quezon Memorial Shrine, plaza and QC sign
+
+    fun load(read: (String) -> ByteArray) {
+        qcCircle = try { parse(read("qc_circle.fpvsim.bin")) } catch (_: Exception) { null }
+        qcShrine = try { parse(read("qc_shrine.fpvsim.bin")) } catch (_: Exception) { null }
+    }
+
+    /** A road's centre line saved by osm_city.py --paths (driving direction for one-way roads), and its lane count. */
+    fun path(c: City, name: String): Pair<List<FloatArray>, Int>? {
+        val i = c.info.indexOf("\"$name\":{"); if (i < 0) return null
+        val obj = c.info.substring(i, c.info.indexOf("]]}", i) + 3)
+        val lanes = Regex("\"lanes\":(\\d+)").find(obj)?.groupValues?.get(1)?.toInt() ?: 2
+        val nums = Regex("-?\\d+(\\.\\d+)?").findAll(obj.substring(obj.indexOf("\"points\""))).map { it.value.toFloat() }.toList()
+        return List(nums.size / 2) { floatArrayOf(nums[it * 2], nums[it * 2 + 1]) } to lanes
+    }
+
+    /** Copy of a model's vertices and colliders moved to (dx, dz) on the ground. */
+    fun placed(c: City, dx: Float, dz: Float): City {
+        val m = c.mesh.copyOf()
+        for (i in m.indices step 10) { m[i] += dx; m[i + 2] += dz }
+        return City(m, c.colliders.map { Aabb(it.minX + dx, it.minY, it.minZ + dz, it.maxX + dx, it.maxY, it.maxZ + dz) }, c.info)
+    }
+
+    fun parse(bytes: ByteArray): City {
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        require(b.get().toInt() == 'F'.code && b.get().toInt() == 'P'.code && b.get().toInt() == 'V'.code && b.get().toInt() == 'C'.code) { "not a city file" }
+        require(b.int == 2) { "unknown city file version" }
+        val nv = b.int; val nc = b.int; val nj = b.int
+        val mesh = FloatArray(nv * 10)
+        for (i in 0 until nv) {
+            val o = i * 10
+            mesh[o] = b.float; mesh[o + 1] = b.float; mesh[o + 2] = b.float
+            mesh[o + 3] = b.get() / 127f; mesh[o + 4] = b.get() / 127f; mesh[o + 5] = b.get() / 127f
+            mesh[o + 6] = (b.get().toInt() and 255) / 255f; mesh[o + 7] = (b.get().toInt() and 255) / 255f; mesh[o + 8] = (b.get().toInt() and 255) / 255f
+            mesh[o + 9] = (b.get().toInt() and 255).toFloat(); b.get()
+        }
+        val cols = ArrayList<Aabb>(nc)
+        repeat(nc) { cols.add(Aabb(b.float, b.float, b.float, b.float, b.float, b.float)) }
+        val js = ByteArray(nj); b.get(js)
+        return City(mesh, cols, String(js, Charsets.UTF_8))
+    }
+}

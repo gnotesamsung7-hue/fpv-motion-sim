@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""
+osm_city.py - turn an OpenStreetMap export (.osm XML) into a low-poly 3D city.
+
+Buildings at real heights (height / building:levels / type defaults, building:part aware),
+roads as ribbons sized by class (with centre dashes on main roads), parks, grass, forest,
+water and parking as flat areas, trees, and tall man-made towers.
+
+    python3 osm_city.py map.osm --out out/ --name qc_circle [--formats glb,fpvsim,json,png] [--skip w123,r456]
+
+--skip leaves out OSM objects by id (w = way, r = relation), e.g. a landmark you rebuild by hand in the app.
+--clear x,z,r[;x,z,r] keeps scattered trees out of circles (metres), e.g. the plaza around that landmark.
+--paths "Road A;Road B" stores those roads' centre lines in the info JSON (in driving direction for one-way
+roads, joined into one line or loop), so the app can drive traffic along them.
+
+Outputs (in --out):
+  <name>.glb          three.js / Godot / Blender (one mesh per layer, vertex colours)
+  <name>.fpvsim.bin   Gabriel FPV Sim level asset (vertices + box colliders + info)
+  <name>.json         summary: size in metres, counts, named landmarks with positions and heights
+  <name>_top.png      top-down map picture to check the result
+
+Coordinates: metres around the map centre, X = east, Y = up, Z = south (north is -Z), like three.js.
+Needs: pip install mapbox-earcut numpy (and trimesh for .glb, pillow for .png).
+Map data (c) OpenStreetMap contributors, ODbL: show that credit wherever the city appears.
+"""
+import argparse, json, math, os, random, struct, sys
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import mapbox_earcut as earcut
+
+# ------------------------------------------------------------------ style (edit freely)
+BUILDING_COLORS = {
+    "house": 0xD9C7A7, "residential": 0xD9C7A7, "apartments": 0xCBBBA0, "terrace": 0xD2BC98,
+    "commercial": 0xB9C2CC, "retail": 0xC9B9A9, "office": 0xA9B7C6, "industrial": 0xA7A39B, "warehouse": 0xA7A39B,
+    "hospital": 0xE6E6E0, "school": 0xD8B48A, "university": 0xD8B48A, "public": 0xCFC8B8, "government": 0xCFC8B8,
+    "church": 0xE8E2D0, "civic": 0xCFC8B8, "construction": 0x9A9690, "roof": 0x8E8A84, "garage": 0xA9A49B,
+    "default": 0xCFC6B6,
+}
+DEFAULT_HEIGHT = {  # metres when OSM has no height or levels
+    "house": 6, "residential": 7, "detached": 6, "apartments": 12, "terrace": 7, "commercial": 9, "retail": 6,
+    "office": 15, "industrial": 8, "warehouse": 8, "hospital": 15, "school": 9, "university": 12, "public": 10,
+    "government": 12, "civic": 10, "church": 11, "garage": 3.5, "shed": 3, "hut": 3, "roof": 4, "construction": 5,
+    "kiosk": 3, "toilets": 3.5, "default": 7,
+}
+LEVEL_H = 3.2
+ROAD = {  # class: (width m, colour, layer height)
+    "motorway": (14, 0x3C3F44, 0.09), "trunk": (12, 0x3C3F44, 0.09), "primary": (11, 0x3E4146, 0.09),
+    "secondary": (9, 0x404348, 0.085), "tertiary": (8, 0x43464B, 0.08), "busway": (4, 0x7A4A44, 0.09),
+    "unclassified": (6, 0x46494E, 0.075), "residential": (6, 0x46494E, 0.075), "living_street": (5, 0x4A4D52, 0.075),
+    "service": (4, 0x4D5055, 0.07), "pedestrian": (4, 0xB8B0A2, 0.07), "footway": (2, 0xC2B9A8, 0.065),
+    "path": (1.6, 0xB8A98C, 0.065), "cycleway": (2, 0x8C6A5A, 0.065), "steps": (2, 0xB0A898, 0.065),
+}
+LINK_OF = {"motorway_link": "motorway", "trunk_link": "trunk", "primary_link": "secondary",
+           "secondary_link": "tertiary", "tertiary_link": "tertiary"}
+DASHED = {"motorway", "trunk", "primary", "secondary", "tertiary"}
+AREAS = {  # (tag, value): (colour, layer height)
+    ("leisure", "park"): (0x76A957, 0.03), ("leisure", "garden"): (0x6FA352, 0.035), ("landuse", "grass"): (0x7DB05C, 0.035),
+    ("landuse", "forest"): (0x4E7F3A, 0.04), ("natural", "wood"): (0x4E7F3A, 0.04), ("natural", "scrub"): (0x6A8F45, 0.04),
+    ("leisure", "pitch"): (0x5DA04A, 0.045), ("leisure", "sports_centre"): (0x9DB27F, 0.032), ("leisure", "playground"): (0xC9A97A, 0.045),
+    ("natural", "water"): (0x3B7DB8, 0.05), ("water", "pond"): (0x3B7DB8, 0.05), ("landuse", "reservoir"): (0x3B7DB8, 0.05),
+    ("amenity", "parking"): (0x8E8F90, 0.04), ("landuse", "commercial"): (0xB8B3AA, 0.02), ("landuse", "retail"): (0xB8B3AA, 0.02),
+    ("landuse", "construction"): (0xA48E6E, 0.025), ("leisure", "promenade"): (0xC8BEAA, 0.045), ("place", "square"): (0xC8BEAA, 0.045),
+}
+TREE_TRUNK, TREE_LEAF = 0x6B4E32, 0x3F7A34
+MAX_TREES = 1100
+
+
+# ------------------------------------------------------------------ OSM reading
+def load(path):
+    root = ET.parse(path).getroot()
+    b = root.find("bounds")
+    nodes, ntags = {}, {}
+    for n in root.iter("node"):
+        nodes[n.get("id")] = (float(n.get("lat")), float(n.get("lon")))
+        t = {x.get("k"): x.get("v") for x in n.findall("tag")}
+        if t:
+            ntags[n.get("id")] = t
+    ways = {}
+    for w in root.iter("way"):
+        ways[w.get("id")] = ([nd.get("ref") for nd in w.findall("nd")], {x.get("k"): x.get("v") for x in w.findall("tag")})
+    rels = []
+    for r in root.iter("relation"):
+        rels.append(([(m.get("type"), m.get("ref"), m.get("role")) for m in r.findall("member")],
+                     {x.get("k"): x.get("v") for x in r.findall("tag")}, r.get("id")))
+    if b is not None:
+        bounds = tuple(float(b.get(k)) for k in ("minlat", "minlon", "maxlat", "maxlon"))
+    else:
+        lats = [p[0] for p in nodes.values()]; lons = [p[1] for p in nodes.values()]
+        bounds = (min(lats), min(lons), max(lats), max(lons))
+    return nodes, ntags, ways, rels, bounds
+
+
+class Proj:
+    """Equirectangular projection around the map centre: metres, X east, Z south."""
+    def __init__(self, bounds):
+        self.lat0 = (bounds[0] + bounds[2]) / 2; self.lon0 = (bounds[1] + bounds[3]) / 2
+        self.kx = 111320.0 * math.cos(math.radians(self.lat0)); self.kz = 110540.0
+
+    def __call__(self, lat, lon):
+        return ((lon - self.lon0) * self.kx, -(lat - self.lat0) * self.kz)
+
+
+def num(v):
+    if v is None:
+        return None
+    try:
+        return float(str(v).replace("m", "").replace(",", ".").split(";")[0].strip())
+    except ValueError:
+        return None
+
+
+def assemble_rings(segs):
+    """Join way node lists that share end points into closed rings."""
+    segs = [list(s) for s in segs if len(s) >= 2]
+    rings = []
+    while segs:
+        ring = segs.pop(0)
+        changed = True
+        while ring[0] != ring[-1] and changed:
+            changed = False
+            for i, s in enumerate(segs):
+                if s[0] == ring[-1]: ring += s[1:]
+                elif s[-1] == ring[-1]: ring += s[::-1][1:]
+                elif s[-1] == ring[0]: ring = s[:-1] + ring
+                elif s[0] == ring[0]: ring = s[::-1][:-1] + ring
+                else: continue
+                segs.pop(i); changed = True; break
+        if ring[0] == ring[-1] and len(ring) >= 4:
+            rings.append(ring)
+    return rings
+
+
+def polygons(ways, rels, want):
+    """Closed ways and multipolygon relations whose tags pass want(tags). Yields (outer, [holes], tags, id)."""
+    used_as_outer = set()
+    for members, tags, rid in rels:
+        if tags.get("type") != "multipolygon" or not want(tags):
+            continue
+        outer = assemble_rings([ways[ref][0] for t, ref, role in members if t == "way" and ref in ways and role != "inner"])
+        inner = assemble_rings([ways[ref][0] for t, ref, role in members if t == "way" and ref in ways and role == "inner"])
+        for t, ref, role in members:
+            if role != "inner": used_as_outer.add(ref)
+        for o in outer:
+            yield o, inner, tags, "r" + rid
+    for wid, (nds, tags) in ways.items():
+        if len(nds) >= 4 and nds[0] == nds[-1] and want(tags) and not (wid in used_as_outer and not tags):
+            yield nds, [], tags, "w" + wid
+
+
+# ------------------------------------------------------------------ mesh building
+class Mesh:
+    """Triangle soup: pos3 normal3 colour3 emit1 per vertex (Gabriel FPV Sim layout)."""
+    def __init__(self):
+        self.v = []
+
+    def tri(self, a, b, c, col, emit=0.0):
+        n = np.cross(np.subtract(b, a), np.subtract(c, a))
+        l = np.linalg.norm(n)
+        if l < 1e-9: return
+        n = n / l
+        r, g, bb = ((col >> 16) & 255) / 255, ((col >> 8) & 255) / 255, (col & 255) / 255
+        for p in (a, b, c):
+            self.v.append((p[0], p[1], p[2], n[0], n[1], n[2], r, g, bb, emit))
+
+    def quad(self, a, b, c, d, col, emit=0.0):
+        self.tri(a, b, c, col, emit); self.tri(a, c, d, col, emit)
+
+    def array(self):
+        return np.array(self.v, dtype=np.float32).reshape(-1, 10) if self.v else np.zeros((0, 10), np.float32)
+
+
+def shade(col, f):
+    return (min(255, int(((col >> 16) & 255) * f)) << 16) | (min(255, int(((col >> 8) & 255) * f)) << 8) | min(255, int((col & 255) * f))
+
+
+def ring_xy(ring, nodes, proj):
+    pts = [proj(*nodes[r]) for r in ring if r in nodes]
+    if len(pts) > 1 and pts[0] == pts[-1]: pts = pts[:-1]
+    # drop repeated points
+    out = []
+    for p in pts:
+        if not out or abs(p[0] - out[-1][0]) + abs(p[1] - out[-1][1]) > 0.05: out.append(p)
+    return out
+
+
+def area2(pts):
+    return sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
+
+
+def flat_poly(mesh, outer, holes, y, col, emit=0.0):
+    """Horizontal polygon with holes, facing up."""
+    if len(outer) < 3: return
+    verts = list(outer); rings = [len(outer)]
+    for h in holes:
+        if len(h) >= 3: verts += h; rings.append(len(verts))
+    arr = np.array(verts, dtype=np.float64)
+    try:
+        idx = earcut.triangulate_float64(arr, np.array(rings, dtype=np.uint32))
+    except Exception:
+        return
+    for i in range(0, len(idx), 3):
+        a, b, c = (arr[idx[i + k]] for k in range(3))
+        A, B, C = (a[0], y, a[1]), (b[0], y, b[1]), (c[0], y, c[1])
+        # make it face up (+Y)
+        if (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]) < 0: B, C = C, B
+        mesh.tri(A, B, C, col, emit)
+
+
+def extrude(mesh, outer, holes, y0, y1, wall, roof):
+    for ring in [outer] + holes:
+        n = len(ring)
+        ccw = area2(ring) > 0      # in X-east/Z-south space
+        for i in range(n):
+            a, b = ring[i], ring[(i + 1) % n]
+            if not ccw: a, b = b, a
+            # outward wall: for counter-clockwise rings in (x, z) the outside is on the left of a->b... pick by test
+            A0, B0, B1, A1 = (a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1])
+            mesh.quad(A0, A1, B1, B0, wall)
+    flat_poly(mesh, outer, holes, y1, roof)
+
+
+def inside(pt, ring):
+    x, z = pt; c = False
+    for i in range(len(ring)):
+        x1, z1 = ring[i]; x2, z2 = ring[(i + 1) % len(ring)]
+        if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / (z2 - z1 + 1e-12) + x1: c = not c
+    return c
+
+
+def boxes_for(outer, holes, y0, y1, cell=2.0):
+    """Cover a footprint with axis-aligned boxes: rasterize to a grid, merge runs into rectangles."""
+    xs = [p[0] for p in outer]; zs = [p[1] for p in outer]
+    x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
+    if (x1 - x0) * (z1 - z0) < 4 * cell * cell:          # small: one box
+        return [(x0, y0, z0, x1, y1, z1)]
+    nx = max(1, int(math.ceil((x1 - x0) / cell))); nz = max(1, int(math.ceil((z1 - z0) / cell)))
+    grid = np.zeros((nz, nx), bool)
+    for j in range(nz):
+        for i in range(nx):
+            p = (x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell)
+            grid[j, i] = inside(p, outer) and not any(inside(p, h) for h in holes)
+    out = []
+    used = np.zeros_like(grid)
+    for j in range(nz):
+        i = 0
+        while i < nx:
+            if grid[j, i] and not used[j, i]:
+                i2 = i
+                while i2 + 1 < nx and grid[j, i2 + 1] and not used[j, i2 + 1]: i2 += 1
+                j2 = j
+                while j2 + 1 < nz and grid[j2 + 1, i:i2 + 1].all() and not used[j2 + 1, i:i2 + 1].any(): j2 += 1
+                used[j:j2 + 1, i:i2 + 1] = True
+                out.append((x0 + i * cell, y0, z0 + j * cell, min(x1, x0 + (i2 + 1) * cell), y1, min(z1, z0 + (j2 + 1) * cell)))
+                i = i2 + 1
+            else:
+                i += 1
+    return out or [(x0, y0, z0, x1, y1, z1)]
+
+
+def tree(mesh, x, z, h, rnd):
+    """Low-poly shade tree (wide, flat crown like the acacias in Manila parks), 14 triangles:
+    two crossed trunk planes and a 5-sided double-cone canopy."""
+    tw = 0.25
+    for ax, az in ((tw, 0), (0, tw)):
+        mesh.quad((x - ax, 0, z - az), (x - ax, h * 0.5, z - az), (x + ax, h * 0.5, z + az), (x + ax, 0, z + az), TREE_TRUNK)
+    leaf = shade(TREE_LEAF, 0.85 + 0.3 * rnd.random())
+    cr = h * 0.5; top = (x, h, z); bot = (x, h * 0.45, z); mid = h * 0.7
+    ring = [(x + cr * math.cos(a), mid, z + cr * math.sin(a)) for a in (i * 2 * math.pi / 5 + rnd.random() * 0.3 for i in range(5))]
+    for i in range(5):
+        a, b = ring[i], ring[(i + 1) % 5]
+        mesh.tri(top, b, a, leaf); mesh.tri(bot, a, b, shade(leaf, 0.8))
+
+
+# ------------------------------------------------------------------ main build
+def build(path, seed=7, skip=(), clear=(), paths=()):
+    nodes, ntags, ways, rels, bounds = load(path)
+    skip = set(skip)
+    proj = Proj(bounds)
+    rnd = random.Random(seed)
+    layers = {"buildings": Mesh(), "roads": Mesh(), "areas": Mesh(), "trees": Mesh()}
+    colliders, landmarks = [], []
+
+    # areas first
+    def is_area(t):
+        return any((k, t.get(k)) in AREAS for k in ("leisure", "landuse", "natural", "amenity", "water", "place")) and "building" not in t
+    tree_zones = []
+    for outer, inner, tags, pid in polygons(ways, rels, is_area):
+        o = ring_xy(outer, nodes, proj); hs = [ring_xy(h, nodes, proj) for h in inner]
+        for k in ("leisure", "landuse", "natural", "amenity", "water", "place"):
+            if (k, tags.get(k)) in AREAS:
+                col, y = AREAS[(k, tags.get(k))]
+                flat_poly(layers["areas"], o, hs, y, col)
+                if tags.get(k) in ("park", "forest", "wood", "garden"):
+                    tree_zones.append((o, hs, 9.0 if tags.get(k) in ("forest", "wood") else 13.0))
+                break
+
+    # buildings (building:part replaces its parent outline, like OSM 3D renderers)
+    parts = list(polygons(ways, rels, lambda t: "building:part" in t and t.get("building:part") != "no"))
+    part_cent = [np.mean(ring_xy(o, nodes, proj), axis=0) for o, _, _, _ in parts if len(ring_xy(o, nodes, proj)) >= 3]
+    bld = list(polygons(ways, rels, lambda t: "building" in t and t.get("building") != "no"))
+    count_b = 0
+    for outer, inner, tags, pid in bld + [p for p in parts]:
+        if pid in skip: continue
+        is_part = "building:part" in tags
+        if tags.get("location") == "underground" or (num(tags.get("layer")) or 0) < 0:
+            continue
+        o = ring_xy(outer, nodes, proj); hs = [ring_xy(h, nodes, proj) for h in inner]
+        if len(o) < 3 or abs(area2(o)) < 2: continue
+        if not is_part and part_cent and any(inside(tuple(c), o) for c in part_cent):
+            continue       # drawn by its parts
+        kind = tags.get("building") if not is_part else tags.get("building", "default")
+        h = num(tags.get("height"))
+        lv = num(tags.get("building:levels"))
+        if h is None and lv is not None: h = lv * LEVEL_H + 1.0
+        if h is None:
+            base = DEFAULT_HEIGHT.get(kind, DEFAULT_HEIGHT["default"])
+            h = base * (0.85 + 0.3 * random.Random(pid).random())
+        y0 = num(tags.get("min_height")) or ((num(tags.get("building:min_level")) or 0) * LEVEL_H)
+        if kind == "roof": y0 = max(y0, h - 0.6)
+        col = tags.get("building:colour")
+        wall = int(col[1:], 16) if col and col.startswith("#") and len(col) == 7 else BUILDING_COLORS.get(kind, BUILDING_COLORS["default"])
+        wall = shade(wall, 0.92 + 0.16 * random.Random(pid + "c").random())
+        extrude(layers["buildings"], o, hs, y0, h, wall, shade(wall, 0.78))
+        colliders += boxes_for(o, hs, y0, h)
+        count_b += 1
+        if tags.get("name"):
+            c = np.mean(o, axis=0)
+            landmarks.append({"name": tags["name"], "x": round(float(c[0]), 1), "z": round(float(c[1]), 1), "height": round(h, 1)})
+
+    # tall man-made structures with a height (towers, masts)
+    for outer, inner, tags, pid in polygons(ways, rels, lambda t: t.get("man_made") in ("tower", "mast", "chimney") and "building" not in t):
+        o = ring_xy(outer, nodes, proj); h = num(tags.get("height")) or 20
+        if len(o) < 3 or pid in skip: continue
+        if tags.get("tower:type") == "communication" or tags.get("man_made") == "mast":
+            for b in range(7):      # red and white bands, like aviation-marked radio towers
+                extrude(layers["buildings"], o, [], h * b / 7, h * (b + 1) / 7, 0xD8352A if b % 2 == 0 else 0xF2F2F2, 0xD8352A)
+        else:
+            extrude(layers["buildings"], o, [], 0, h, 0x9AA0A6, 0xD0D4D8)
+        colliders += boxes_for(o, [], 0, h)
+        landmarks.append({"name": tags.get("name", "Tower"), "x": round(float(np.mean(o, axis=0)[0]), 1), "z": round(float(np.mean(o, axis=0)[1]), 1), "height": h})
+
+    # roads
+    count_r = 0
+    for wid, (nds, tags) in ways.items():
+        hw = tags.get("highway")
+        if not hw or tags.get("tunnel") in ("yes", "building_passage") or tags.get("area") == "yes": continue
+        cls = LINK_OF.get(hw, hw)
+        if cls not in ROAD: continue
+        w, col, y = ROAD[cls]
+        lanes = num(tags.get("lanes"))
+        if lanes and cls in DASHED: w = max(w * 0.6, lanes * 3.3)
+        pts = [proj(*nodes[r]) for r in nds if r in nodes]
+        if len(pts) < 2: continue
+        m = layers["roads"]
+        for i in range(len(pts) - 1):
+            (ax, az), (bx, bz) = pts[i], pts[i + 1]
+            dx, dz = bx - ax, bz - az; L = math.hypot(dx, dz)
+            if L < 0.01: continue
+            nx, nz = -dz / L * w / 2, dx / L * w / 2
+            m.quad((ax + nx, y, az + nz), (bx + nx, y, bz + nz), (bx - nx, y, bz - nz), (ax - nx, y, az - nz), col)
+            if cls in DASHED:      # centre dashes, 4 m every 12 m
+                s = 0.0
+                while s + 4 < L:
+                    px, pz = ax + dx * s / L, az + dz * s / L; qx, qz = ax + dx * (s + 4) / L, az + dz * (s + 4) / L
+                    ex, ez = -dz / L * 0.08, dx / L * 0.08
+                    m.quad((px + ex, y + 0.005, pz + ez), (qx + ex, y + 0.005, qz + ez), (qx - ex, y + 0.005, qz - ez), (px - ex, y + 0.005, pz - ez), 0xE8E4D8)
+                    s += 12
+        # round the joints at bends so they don't show gaps
+        for i in range(1, len(pts) - 1):
+            a1 = math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0])
+            a2 = math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0])
+            if abs(math.remainder(a2 - a1, 2 * math.pi)) < math.radians(8): continue
+            px, pz = pts[i]; r = w / 2
+            ring = [(px + r * math.cos(a), pz + r * math.sin(a)) for a in (k * math.pi / 3 for k in range(6))]
+            flat_poly(m, ring, [], y - 0.002, col)
+        count_r += 1
+
+    # trees: OSM tree points, tree rows, then scattered in parks and woods
+    spots = []
+    for nid, t in ntags.items():
+        if t.get("natural") == "tree": spots.append(proj(*nodes[nid]))
+    for wid, (nds, tags) in ways.items():
+        if tags.get("natural") == "tree_row":
+            pts = [proj(*nodes[r]) for r in nds if r in nodes]
+            for i in range(len(pts) - 1):
+                L = math.dist(pts[i], pts[i + 1]); k = 0.0
+                while k < L:
+                    spots.append((pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k / L, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k / L)); k += 8
+    for o, hs, spacing in tree_zones:
+        xs = [p[0] for p in o]; zs = [p[1] for p in o]
+        x = min(xs)
+        while x < max(xs):
+            z = min(zs)
+            while z < max(zs):
+                p = (x + rnd.uniform(-3, 3), z + rnd.uniform(-3, 3))
+                if inside(p, o) and not any(inside(p, h) for h in hs): spots.append(p)
+                z += spacing
+            x += spacing
+    # keep trees off roads and out of buildings (use the collider boxes and road ribbons' centre lines)
+    segs = []   # road ribbons as segments with half widths, to keep trees off the tarmac
+    for wid, (nds, t) in ways.items():
+        hw = t.get("highway"); cls = LINK_OF.get(hw, hw)
+        if cls not in ROAD or t.get("tunnel") in ("yes", "building_passage"): continue
+        w = ROAD[cls][0]; lanes = num(t.get("lanes"))
+        if lanes and cls in DASHED: w = max(w * 0.6, lanes * 3.3)
+        pts = [proj(*nodes[r]) for r in nds if r in nodes]
+        segs += [(a[0], a[1], b[0], b[1], w / 2 + 1.5) for a, b in zip(pts, pts[1:])]
+    S = np.array(segs) if segs else np.zeros((0, 5))
+    def on_road(p):
+        if not len(S): return False
+        ax, az, bx, bz, hw = S.T; dx, dz = bx - ax, bz - az
+        t = np.clip(((p[0] - ax) * dx + (p[1] - az) * dz) / np.maximum(dx * dx + dz * dz, 1e-9), 0, 1)
+        return bool((np.hypot(ax + t * dx - p[0], az + t * dz - p[1]) < hw).any())
+    keep = []
+    cb = np.array([(c[0], c[2], c[3], c[5]) for c in colliders]) if colliders else np.zeros((0, 4))
+    for p in spots:
+        if any(math.hypot(p[0] - cx, p[1] - cz) < cr for cx, cz, cr in clear): continue
+        if len(cb) and ((cb[:, 0] - 1 < p[0]) & (p[0] < cb[:, 2] + 1) & (cb[:, 1] - 1 < p[1]) & (p[1] < cb[:, 3] + 1)).any(): continue
+        if on_road(p): continue
+        keep.append(p)
+    rnd.shuffle(keep); keep = keep[:MAX_TREES]
+    for (x, z) in keep:
+        h = rnd.uniform(7, 13)
+        tree(layers["trees"], x, z, h, rnd)
+        colliders.append((x - h * 0.35, h * 0.45, z - h * 0.35, x + h * 0.35, h, z + h * 0.35))    # crown
+        colliders.append((x - 0.3, 0, z - 0.3, x + 0.3, h * 0.45, z + 0.3))                        # trunk
+
+    # centre lines of named roads for traffic (one-way ways keep their driving direction)
+    path_out = {}
+    for name in paths:
+        parts = [(nds, t) for wid, (nds, t) in ways.items() if t.get("name") == name and t.get("highway")]
+        if not parts: continue
+        loops = assemble_rings([nds for nds, t in parts])
+        line = loops[0] if loops else max((nds for nds, t in parts), key=len)
+        pts = [proj(*nodes[r]) for r in line if r in nodes]
+        # keep the driving direction: compare with the first one-way piece's own order
+        ow = next(((nds, t) for nds, t in parts if t.get("oneway") == "yes" and len(nds) > 1), None)
+        if ow and ow[0][0] in line and ow[0][1] in line:
+            i0, i1 = line.index(ow[0][0]), line.index(ow[0][1])
+            if (i1 - i0) % len(line) > len(line) // 2: pts = pts[::-1]
+        lanes = max((num(t.get("lanes")) or 0) for nds, t in parts) or None
+        path_out[name] = {"closed": bool(loops), "lanes": lanes, "oneway": ow is not None,
+                          "points": [[round(x, 1), round(z, 1)] for x, z in (pts[:-1] if loops else pts)]}
+
+    xs0, zs0 = proj(bounds[0], bounds[1]); xs1, zs1 = proj(bounds[2], bounds[3])
+    info = {
+        "source": os.path.basename(path), "credit": "Map data (c) OpenStreetMap contributors, ODbL",
+        "bounds_latlon": bounds, "centre_latlon": [proj.lat0, proj.lon0],
+        "size_m": [round(abs(xs1 - xs0), 1), round(abs(zs1 - zs0), 1)],
+        "extent": [round(min(xs0, xs1), 1), round(min(zs0, zs1), 1), round(max(xs0, xs1), 1), round(max(zs0, zs1), 1)],
+        "buildings": count_b, "roads": count_r, "trees": len(keep), "colliders": len(colliders),
+        "triangles": {k: len(m.v) // 3 for k, m in layers.items()},
+        "landmarks": sorted(landmarks, key=lambda l: -l["height"])[:60],
+        "paths": path_out,
+    }
+    return layers, colliders, info
+
+
+# ------------------------------------------------------------------ writers
+def write_fpvsim(path, layers, colliders, info):
+    """FPVC v2 (little-endian): "FPVC", version, vertex count, collider count, info length;
+    vertices, 20 bytes each: x y z float32, normal x y z int8 (x127), colour r g b uint8, emit uint8, pad;
+    colliders: minX minY minZ maxX maxY maxZ float32; then the info JSON (utf-8)."""
+    v = np.concatenate([m.array() for m in layers.values()])
+    rec = np.zeros(len(v), dtype=[("p", "<f4", 3), ("n", "i1", 3), ("c", "u1", 3), ("e", "u1"), ("pad", "u1")])
+    rec["p"] = v[:, 0:3]; rec["n"] = np.round(v[:, 3:6] * 127).astype(np.int8)
+    rec["c"] = np.clip(np.round(v[:, 6:9] * 255), 0, 255).astype(np.uint8); rec["e"] = (v[:, 9] > 0.5).astype(np.uint8)
+    c = np.array(colliders, dtype=np.float32).reshape(-1, 6)
+    js = json.dumps(info, separators=(",", ":")).encode()
+    with open(path, "wb") as f:
+        f.write(b"FPVC" + struct.pack("<IIII", 2, len(v), len(c), len(js)))
+        f.write(rec.tobytes()); f.write(c.astype("<f4").tobytes()); f.write(js)
+
+
+def write_glb(path, layers):
+    import trimesh
+    scene = trimesh.Scene()
+    for name, m in layers.items():
+        a = m.array()
+        if not len(a): continue
+        faces = np.arange(len(a)).reshape(-1, 3)
+        mesh = trimesh.Trimesh(vertices=a[:, 0:3], faces=faces, process=False,
+                               vertex_colors=np.hstack([np.clip(a[:, 6:9] * 255, 0, 255), np.full((len(a), 1), 255)]).astype(np.uint8))
+        scene.add_geometry(mesh, node_name=name)
+    scene.export(path)
+
+
+def write_png(path, layers, info, px=1400):
+    from PIL import Image, ImageDraw
+    x0, z0, x1, z1 = info["extent"]; s = px / max(x1 - x0, z1 - z0)
+    W, H = int((x1 - x0) * s), int((z1 - z0) * s)
+    img = Image.new("RGB", (W, H), (214, 222, 200)); d = ImageDraw.Draw(img)
+    for name in ("areas", "roads", "trees", "buildings"):
+        a = layers[name].array()
+        tris = a.reshape(-1, 3, 10)
+        order = np.argsort(tris[:, :, 1].max(1))      # low first, tall last
+        for t in tris[order]:
+            if t[0, 4] < 0.5 and name == "buildings": continue      # roofs only from above
+            col = tuple(int(c * 255) for c in t[0, 6:9])
+            d.polygon([((p[0] - x0) * s, (p[2] - z0) * s) for p in t], fill=col)
+    d.text((8, H - 18), info["credit"], fill=(40, 40, 40))
+    img.save(path)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("osm"); ap.add_argument("--out", default="out"); ap.add_argument("--name", default="city")
+    ap.add_argument("--formats", default="glb,fpvsim,json,png")
+    ap.add_argument("--skip", default="", help="OSM ids to leave out, e.g. w5137720,r84614")
+    ap.add_argument("--clear", default="", help="tree-free circles x,z,r;x,z,r in metres")
+    ap.add_argument("--paths", default="", help='road names to export for traffic, e.g. "Elliptical Road;Quezon Avenue"')
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    clear = [tuple(float(v) for v in c.split(",")) for c in a.clear.split(";") if c.strip()]
+    layers, colliders, info = build(a.osm, skip=[x.strip() for x in a.skip.split(",") if x.strip()], clear=clear,
+                                    paths=[x.strip() for x in a.paths.split(";") if x.strip()])
+    info["skipped"] = a.skip; info["clear"] = clear
+    f = a.formats.split(",")
+    if "fpvsim" in f: write_fpvsim(os.path.join(a.out, a.name + ".fpvsim.bin"), layers, colliders, info)
+    if "glb" in f: write_glb(os.path.join(a.out, a.name + ".glb"), layers)
+    if "json" in f:
+        with open(os.path.join(a.out, a.name + ".json"), "w") as fh: json.dump(info, fh, indent=1)
+    if "png" in f: write_png(os.path.join(a.out, a.name + "_top.png"), layers, info)
+    print(json.dumps({k: info[k] for k in ("size_m", "buildings", "roads", "trees", "colliders", "triangles")}))
+
+
+if __name__ == "__main__":
+    main()

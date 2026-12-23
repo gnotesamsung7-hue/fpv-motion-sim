@@ -26,6 +26,12 @@ class LowPolyMeshBuilder {
     val vertexCount get() = size / FLOATS_PER_VERTEX
     fun toArray(): FloatArray = data.copyOf(size)
 
+    /** Appends ready-made vertices (10 floats each), e.g. a city from osm_city.py. */
+    fun raw(a: FloatArray) {
+        if (size + a.size > data.size) data = data.copyOf(maxOf(data.size * 2, size + a.size))
+        System.arraycopy(a, 0, data, size, a.size); size += a.size
+    }
+
     inline fun at(x: Float, y: Float, z: Float, yaw: Float = 0f, scale: Float = 1f, block: () -> Unit) {
         val saved = push(x, y, z, yaw, scale)
         block()
