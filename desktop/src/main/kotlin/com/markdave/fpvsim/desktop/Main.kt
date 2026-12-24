@@ -58,6 +58,7 @@ class App(private val smokeDir: String?) {
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3); GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3)
         GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE); GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE)
         GLFW.glfwWindowHint(GLFW.GLFW_SAMPLES, 4)
+        if (smokeDir == null) GLFW.glfwWindowHint(GLFW.GLFW_MAXIMIZED, GLFW.GLFW_TRUE)
         window = GLFW.glfwCreateWindow(winW, winH, "Gabriel FPV Sim $version", 0L, 0L)
         if (window == 0L) throw IllegalStateException("Could not open a window with OpenGL 3.3. Update your graphics driver.")
         GLFW.glfwMakeContextCurrent(window)
@@ -288,7 +289,7 @@ class App(private val smokeDir: String?) {
             px(30f, s), px(92f, s), o.dim, f14)
         // bottom left: flight numbers
         val lines = ArrayList<Pair<String, Color>>()
-        lines.add("SPEED %3.0f km/h    ALT %4.0f m".format(p.speed * 3.6f, p.y) to o.white)
+        lines.add("SPEED %3.0f km/h    ALT %4.0f m".format(p.speed * 3.6f, scene.altitude()) to o.white)
         lines.add("GAPS ${scene.gaps}    STREAK ${scene.streak} (best ${scene.bestStreak})" to o.white)
         val t = scene.targetDistance()
         if (t < 99f) lines.add((if (scene.scenario == Scenario.DEATH_STAR) "SHIP" else "CAR") + " %.0f m".format(t) to o.green)
@@ -378,7 +379,7 @@ class App(private val smokeDir: String?) {
         println("TIME title %d us/frame".format(frame(false, 90))); shot("1_title")
         level(Scenario.GAPS, DroneKind.AVATA, false); println("TIME gaps %d us/frame".format(frame(true, 150, 0.4f))); shot("2_gaps")
         level(Scenario.CAR_CHASE, DroneKind.AVATA, true); println("TIME chase %d us/frame".format(frame(true, 180, 0.6f))); shot("3_chase")
-        level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT; println("TIME qc %d us/frame".format(frame(true, 180, 0.8f, -12f))); shot("4_qc")
+        level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT; println("TIME qc %d us/frame".format(frame(true, 180, 0.8f, 0f, 8f))); shot("4_qc")
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1
         frame(true, 120, 1f, -30f); println("TIME deathstar %d us/frame".format(frame(true, 60, 1f, 0f))); shot("5_trench_fpv")
         level(Scenario.DEATH_STAR, DroneKind.XWING, true); scene.rateMode = RateMode.NORMAL

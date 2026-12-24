@@ -136,7 +136,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         solidMesh = GpuMesh(d.solid); glowMesh = GpuMesh(d.glow); skyMesh = GpuMesh(buildSky(d.env))
         d.dynamics.forEach { dyn -> dynMeshes.add(GpuMesh(dyn.mesh)); dynLines.add(dyn.lines?.let { GpuMesh(it, GLES30.GL_LINES) }) }
         data = d
-        sceneTime = 0f
+        sceneTime = 0f; gaps = 0; bestStreak = 0
         reset()
     }
 
@@ -188,6 +188,14 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         poseX = physics.x; poseY = physics.y; poseZ = physics.z
         poseYaw = physics.yaw; posePitch = physics.camPitch; poseRoll = physics.camRoll; poseSpeed = physics.speed
         propAngle += dt * 28f
+    }
+
+    /** Height above the ground, or above the station surface on the Death Star. */
+    fun altitude(): Float {
+        val sh = data?.shell ?: return physics.y
+        val x = physics.x - sh.cx; val y = physics.y - sh.cy; val z = physics.z - sh.cz
+        val r = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-3f)
+        return r - sh.radius(x / r, y / r, z / r)
     }
 
     /** Distance to the nearest chase target (cars or ships), 99 = none. */
