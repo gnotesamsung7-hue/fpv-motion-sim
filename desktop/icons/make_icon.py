@@ -1,4 +1,4 @@
-"""Gabriel FPV Sim icon (original design): a neon quad diving out of a hexagon badge, with speed streaks.
+"""Gabriel FPV Sim icon: a top view of the DJI Neo (from the app's own Neo scan) in neon, on a hexagon badge with speed streaks.
 Run: python3 make_icon.py  ->  gabriel.png (1024), icon-{16..256}.png, gabriel.ico"""
 import math, cairocffi as cairo, os
 from PIL import Image
@@ -20,22 +20,42 @@ for i, (x0, w, a) in enumerate([(120, 10, .55), (200, 6, .35), (300, 14, .7), (7
     lg = cairo.LinearGradient(x0, 1000, x0 + 260, 120); lg.add_color_stop_rgba(0, *GR, 0); lg.add_color_stop_rgba(1, *GR, a)
     c.set_source(lg); c.set_line_width(w); c.move_to(x0, 1000); c.line_to(x0 + 260, 120); c.stroke()
 c.restore()
-# the quad: X frame, four rotor rings, body, camera, seen from above and tilted toward you
-c.save(); c.translate(S / 2, S / 2 + 20); c.rotate(-0.32)
-def glow(fn, col, width):
-    for w, a in ((width * 3.2, .12), (width * 1.8, .25), (width, 1)):
-        fn(); c.set_line_width(w); c.set_source_rgba(*col, a); c.stroke()
-arm = 200
-for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
-    glow(lambda sx=sx, sy=sy: (c.move_to(0, 0), c.line_to(sx * arm, sy * arm)), CY, 26)
-for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
-    glow(lambda sx=sx, sy=sy: (c.new_sub_path(), c.arc(sx * arm, sy * arm, 92, 0, 2 * math.pi)), CY, 16)
-    c.new_sub_path(); c.arc(sx * arm, sy * arm, 30, 0, 2 * math.pi); c.set_source_rgb(*GR); c.fill()
-c.rectangle(-78, -120, 156, 240); c.set_source_rgb(0.04, 0.07, 0.13); c.fill_preserve(); c.set_line_width(14); c.set_source_rgb(*CY); c.stroke()
-c.new_sub_path(); c.arc(0, -150, 46, 0, 2 * math.pi); c.set_source_rgb(0.02, 0.03, 0.06); c.fill_preserve(); c.set_line_width(12); c.set_source_rgb(*GR); c.stroke()
-c.new_sub_path(); c.arc(-12, -162, 12, 0, 2 * math.pi); c.set_source_rgba(1, 1, 1, .9); c.fill()
-c.restore()
-surf.write_to_png(os.path.join(HERE, "gabriel.png"))
+# the DJI Neo seen from straight above, drawn from the app's own Neo 3D scan (assets/neo.json)
+import json, base64, numpy as np
+from PIL import ImageFilter
+def stl(b64):
+    b = base64.b64decode(b64); n = int(np.frombuffer(b[80:84], '<u4')[0])
+    return np.frombuffer(b[84:84 + n * 50], dtype=np.dtype([('n', '<f4', 3), ('v', '<f4', (3, 3)), ('x', '<u2')]))['v'].copy()
+neo = json.load(open(os.path.join(HERE, "..", "..", "app", "src", "main", "assets", "neo.json")))
+parts = [(stl(neo["stl"]), False)] + [(stl(p["stl"]), True) for p in neo["props"]]
+lo = np.min([t.reshape(-1, 3).min(0) for t, _ in parts], axis=0); hi = np.max([t.reshape(-1, 3).max(0) for t, _ in parts], axis=0)
+k = 640 / max(hi[0] - lo[0], hi[1] - lo[1]); mx, my = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+def to_px(v): return S / 2 + (v[0] - mx) * k, S / 2 + 10 - (v[1] - my) * k
+tris = []
+for t, prop in parts:
+    nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-9
+    for v, nz in zip(t, nrm[:, 2]):
+        if nz > 0: tris.append((v[:, 2].mean(), v, nz, prop))
+tris.sort(key=lambda e: e[0])
+model = cairo.ImageSurface(cairo.FORMAT_ARGB32, S, S); m = cairo.Context(model)
+NAVY = np.array([0.05, 0.09, 0.17])
+for _, v, nz, prop in tris:
+    rim = (1 - nz) ** 1.6                          # edges facing sideways light up neon
+    col = NAVY * (0.6 + 0.5 * nz) + np.array(GR if prop else CY) * min(1, rim * 1.3)
+    if nz > 0.93 and not prop: col = NAVY * 1.25   # flat top shell stays plain (no markings)
+    for i, p in enumerate(v): (m.move_to if i == 0 else m.line_to)(*to_px(p))
+    m.close_path(); m.set_source_rgb(*np.clip(col, 0, 1)); m.fill_preserve(); m.set_line_width(1.2); m.stroke()
+# spinning props: faint green discs over each rotor
+for p in neo["props"]:
+    x, y = to_px(p["c"]); m.new_sub_path(); m.arc(x, y, 30 * k, 0, 2 * math.pi)
+    m.set_source_rgba(*GR, 0.10); m.fill_preserve(); m.set_line_width(3); m.set_source_rgba(*GR, 0.35); m.stroke()
+model.write_to_png("/tmp/_neo_model.png")
+surf.write_to_png("/tmp/_neo_badge.png")
+base = Image.open("/tmp/_neo_badge.png").convert("RGBA"); mdl = Image.open("/tmp/_neo_model.png").convert("RGBA")
+a = mdl.split()[3]; glow = Image.new("RGBA", (S, S), (0x2D, 0xE2, 0xFF, 0))
+glow.putalpha(a.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.8)))
+base.alpha_composite(glow); base.alpha_composite(mdl); base.save(os.path.join(HERE, "gabriel.png"))
+
 im = Image.open(os.path.join(HERE, "gabriel.png")).convert("RGBA")
 sizes = [16, 24, 32, 48, 64, 128, 256]
 for s in sizes: im.resize((s, s), Image.LANCZOS).save(os.path.join(HERE, f"icon-{s}.png"))

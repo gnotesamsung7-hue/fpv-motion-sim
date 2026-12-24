@@ -44,11 +44,14 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.6.1 (24 Dec 2026): Windows icon = DJI Neo top view
+- `desktop/icons/make_icon.py` now draws the Neo from straight above, from the app's own Neo scan (assets/neo.json), neon-shaded (cyan edges, green props, flat top shell plain), with a cyan glow, on the same hex badge. Mark asked for it instead of the drawn quad.
+
 ## v2.6.0 (24 Dec 2026): Windows laptop version
 - **desktop/** = standalone Gradle build (Kotlin JVM 1.9.24, LWJGL 3.3.4: GLFW + OpenGL 3.3 core). Reuses the app's shared code straight from `app/src/main/java` (Scenarios, LowPolyMeshBuilder, FpvPhysicsEngine, Drones, Cars, Cities, DroneModel, AutoPilot, RemoteControllerLink, MotionBlur) and the app's assets as resources, so levels/physics/ships stay identical. Version read from the app's `versionName`.
 - Shim `desktop/src/main/kotlin/android/opengl/GLES30.kt` + `Matrix.kt` forwards the GLES calls to LWJGL and rewrites `#version 300 es` to `#version 330 core`. HUD = Java2D image uploaded as a texture (Overlay.kt).
 - Main.kt: title screen (level list, craft picker, QR to the APK, controller status + PC IPs), flight HUD, H help, keyboard flying (W/S, arrows, A/D, Space/Shift, 1-3, V, C, Tab, G, E, B, R, F11, Esc). Phone controller = same UDP link (47801, beacon) as the phone sim; phone wins over keys when connected. Altitude on the Death Star = height above the station surface. Opens maximised.
-- Icon: `desktop/icons/make_icon.py` (original neon quad on a hex badge, cyan #2DE2FF / green #3DFFB0) makes gabriel.png, icon-16..256.png and gabriel.ico.
+- Icon (2.6.0, replaced in 2.6.1): `desktop/icons/make_icon.py` (original neon quad on a hex badge, cyan #2DE2FF / green #3DFFB0) makes gabriel.png, icon-16..256.png and gabriel.ico.
 - CI (main.yml): `desktop-test` builds on Ubuntu and flies a `--smoke` run under Xvfb + Mesa (7 screenshots, force-pushed to the `ci-shots` branch for checking); `windows` packages with jpackage (app-image with its own trimmed Java, no install) and uploads `gabriel-fpv-sim-windows.zip` to the same release as the APK. Link: releases/latest/download/gabriel-fpv-sim-windows.zip.
 - Not in the Windows version yet: sounds, Race Setup, 360 cam / Reframe, recording, VR, co-op, sound studio, ENGAGE from the controller phone. Not tested on a real Windows PC (only the Linux software-GL smoke run). Mac version dropped (Mark: "we won't use mac").
 
