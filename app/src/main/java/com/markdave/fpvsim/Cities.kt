@@ -13,6 +13,7 @@ object CityModels {
 
     @Volatile var qcCircle: City? = null; private set
     @Volatile var qcShrine: City? = null; private set     // Blender model: Quezon Memorial Shrine, plaza and QC sign
+    @Volatile var qcCityHall: City? = null; private set   // our model: Quezon City Hall (models/city/make_qc_cityhall.py)
 
     // Death Star stage (models/deathstar): the station from Mark's STL, 1 km across, and its surface radius map;
     // ships from his STL files at real size, nose toward -Z, centred (make_ships.py)
@@ -25,6 +26,7 @@ object CityModels {
     fun load(read: (String) -> ByteArray) {
         qcCircle = try { parse(read("qc_circle.fpvsim.bin")) } catch (_: Exception) { null }
         qcShrine = try { parse(read("qc_shrine.fpvsim.bin")) } catch (_: Exception) { null }
+        qcCityHall = try { parse(read("qc_cityhall.fpvsim.bin")) } catch (_: Exception) { null }
         deathStar = try { parse(read("deathstar.fpvsim.bin")) } catch (_: Exception) { null }
         deathStarR = try { radiusMap(read("deathstar_r.bin")) } catch (_: Exception) { null }
         deathStarBand = try { radiusMap(read("deathstar_band.bin")) } catch (_: Exception) { null }

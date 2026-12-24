@@ -54,6 +54,7 @@ ROAD = {  # class: (width m, colour, layer height)
 LINK_OF = {"motorway_link": "motorway", "trunk_link": "trunk", "primary_link": "secondary",
            "secondary_link": "tertiary", "tertiary_link": "tertiary"}
 DASHED = {"motorway", "trunk", "primary", "secondary", "tertiary"}
+WALKWAYS = {"footway", "path", "cycleway", "pedestrian", "steps"}
 AREAS = {  # (tag, value): (colour, layer height)
     ("leisure", "park"): (0x76A957, 0.03), ("leisure", "garden"): (0x6FA352, 0.035), ("landuse", "grass"): (0x7DB05C, 0.035),
     ("landuse", "forest"): (0x4E7F3A, 0.04), ("natural", "wood"): (0x4E7F3A, 0.04), ("natural", "scrub"): (0x6A8F45, 0.04),
@@ -63,8 +64,12 @@ AREAS = {  # (tag, value): (colour, layer height)
     ("landuse", "construction"): (0xA48E6E, 0.025), ("leisure", "promenade"): (0xC8BEAA, 0.045), ("place", "square"): (0xC8BEAA, 0.045),
 }
 TREE_TRUNK, TREE_LEAF = 0x6B4E32, 0x3F7A34
-MAX_TREES = 1100          # park and wood trees
-MAX_STREET_TREES = 1300   # trees lining the big roads
+MAX_TREES = 600           # park and wood trees (big rain trees now, so fewer)
+MAX_STREET_TREES = 600    # rain trees lining the big roads, crowns arching over them
+RAIN_LEAF = [0x5C8C38, 0x6E9A40, 0x4F7F33, 0x7FA64A, 0x66913C]   # yellow-green acacia (rain tree) canopies
+POLE_ROADS = {"primary", "secondary", "tertiary"}  # electric poles and overhead wires along these
+POLE_SPACING = 38.0
+POLE_COL, WIRE_COL = 0x9A968E, 0x1C1C1E
 STREET_TREE_ROADS = {"trunk", "primary", "secondary", "tertiary"}
 # walls get a random colour from these when OSM gives none (ordinary buildings), glass for tall ones
 WALL_PALETTE = [0xE9E4DA, 0xDCCDB2, 0xC9CED3, 0xE3C9A8, 0xBFAE97, 0xCFD8CF, 0xD9BBA2, 0xE6DFC8]
@@ -162,11 +167,11 @@ class Mesh:
     def __init__(self):
         self.v = []
 
-    def tri(self, a, b, c, col, emit=0.0):
+    def tri(self, a, b, c, col, emit=0.0, nrm=None):
         n = np.cross(np.subtract(b, a), np.subtract(c, a))
         l = np.linalg.norm(n)
         if l < 1e-9: return
-        n = n / l
+        n = n / l if nrm is None else np.asarray(nrm) / np.linalg.norm(nrm)
         r, g, bb = ((col >> 16) & 255) / 255, ((col >> 8) & 255) / 255, (col & 255) / 255
         for p in (a, b, c):
             self.v.append((p[0], p[1], p[2], n[0], n[1], n[2], r, g, bb, emit))
@@ -266,18 +271,98 @@ def boxes_for(outer, holes, y0, y1, cell=2.0):
     return out or [(x0, y0, z0, x1, y1, z1)]
 
 
-def tree(mesh, x, z, h, rnd):
-    """Low-poly shade tree (wide, flat crown like the acacias in Manila parks), 14 triangles:
-    two crossed trunk planes and a 5-sided double-cone canopy."""
-    tw = 0.25
+def tree(mesh, x, z, h, cr, rnd, lean=None):
+    """Rain tree (acacia) like the ones arching over QC Circle's roads, ~30-40 triangles: crossed trunk planes
+    up to the fork, three limbs, and 2-3 flattened 5-sided canopy lumps spread wide (crown radius cr)."""
+    fork = h * 0.38; tw = 0.35 + 0.02 * h
     for ax, az in ((tw, 0), (0, tw)):
-        mesh.quad((x - ax, 0, z - az), (x - ax, h * 0.5, z - az), (x + ax, h * 0.5, z + az), (x + ax, 0, z + az), TREE_TRUNK)
-    leaf = shade(TREE_LEAF, 0.85 + 0.3 * rnd.random())
-    cr = h * 0.5; top = (x, h, z); bot = (x, h * 0.45, z); mid = h * 0.7
-    ring = [(x + cr * math.cos(a), mid, z + cr * math.sin(a)) for a in (i * 2 * math.pi / 5 + rnd.random() * 0.3 for i in range(5))]
-    for i in range(5):
-        a, b = ring[i], ring[(i + 1) % 5]
-        mesh.tri(top, b, a, leaf); mesh.tri(bot, a, b, shade(leaf, 0.8))
+        mesh.quad((x - ax, 0, z - az), (x - ax, fork, z - az), (x + ax, fork, z + az), (x + ax, 0, z + az), TREE_TRUNK)
+    base = rnd.choice(RAIN_LEAF); n_lumps = 3 if cr > 9 else 2
+    a0 = lean if lean is not None else rnd.random() * 2 * math.pi   # street trees put their first lump over the road
+    for i in range(n_lumps):
+        a = a0 + i * 2 * math.pi / n_lumps + rnd.uniform(-0.3, 0.3)
+        off = cr * (0.42 if n_lumps == 3 else 0.35) * (1.35 if (lean is not None and i == 0) else 1.0)
+        lx, lz = x + off * math.cos(a), z + off * math.sin(a)
+        # limb from the fork out to under the lump
+        lw = tw * 0.6; px, pz = -math.sin(a) * lw, math.cos(a) * lw
+        top_y = h * rnd.uniform(0.62, 0.72)
+        mesh.quad((x - px, fork * 0.9, z - pz), (lx - px * 0.5, top_y, lz - pz * 0.5), (lx + px * 0.5, top_y, lz + pz * 0.5), (x + px, fork * 0.9, z + pz), TREE_TRUNK)
+        r = cr * (0.62 if n_lumps == 3 else 0.7) * rnd.uniform(0.9, 1.1)
+        leaf = shade(base, 0.88 + 0.24 * rnd.random())
+        top = (lx, h * rnd.uniform(0.97, 1.05), lz); bot = (lx, h * 0.62, lz); mid = h * 0.74     # domed, not flat
+        ring = [(lx + r * math.cos(t), mid, lz + r * math.sin(t)) for t in (k * 2 * math.pi / 5 + rnd.random() * 0.4 for k in range(5))]
+        for k in range(5):
+            p, q = ring[k], ring[(k + 1) % 5]
+            mesh.tri(top, q, p, leaf)
+            # underside: lit as if facing out and a little up (foliage trick), so canopies seen from below aren't black
+            ox, oz = (p[0] + q[0]) / 2 - lx, (p[2] + q[2]) / 2 - lz
+            mesh.tri(bot, p, q, shade(leaf, 0.8), nrm=(ox, 0.35 * math.hypot(ox, oz), oz))
+
+
+def poles_and_wires(mesh, colliders, ways, nodes, proj, on_road, cb, rnd):
+    """Concrete electric poles along one side of the big roads with three wires on a cross-arm (9 m) and a
+    sagging telecom bundle (6.8 m) between them. Wires are flying hazards: thin collider boxes along each span."""
+    def post(x, z):
+        s, h = 0.16, 9.6
+        c = [(x - s, z - s), (x + s, z - s), (x + s, z + s), (x - s, z + s)]
+        for i in range(4):
+            a, b = c[i], c[(i + 1) % 4]
+            mesh.quad((a[0], 0, a[1]), (a[0], h, a[1]), (b[0], h, b[1]), (b[0], 0, b[1]), POLE_COL)
+        colliders.append((x - s, 0, z - s, x + s, h, z + s))
+    def wire(a, b, sag):
+        # 4 pieces, ribbon tilted 45 degrees so it shows from the side and from above
+        L = math.dist((a[0], a[2]), (b[0], b[2]))
+        if L < 1: return
+        ux, uz = (b[0] - a[0]) / L, (b[2] - a[2]) / L
+        w = 0.05; ox, oy, oz = -uz * w, w, ux * w
+        pts = []
+        for k in range(5):
+            t = k / 4
+            pts.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t))
+        for p, q in zip(pts, pts[1:]):
+            mesh.quad((p[0] - ox, p[1] - oy, p[2] - oz), (q[0] - ox, q[1] - oy, q[2] - oz), (q[0] + ox, q[1] + oy, q[2] + oz), (p[0] + ox, p[1] + oy, p[2] + oz), WIRE_COL)
+    n_poles = 0
+    for wid, (nds, t) in ways.items():
+        hw = t.get("highway"); cls = LINK_OF.get(hw, hw)
+        if cls not in POLE_ROADS or t.get("tunnel") or t.get("bridge"): continue
+        w = ROAD[cls][0]; lanes = num(t.get("lanes"))
+        if lanes and cls in DASHED: w = max(w * 0.6, lanes * 3.3)
+        pts = [proj(*nodes[r]) for r in nds if r in nodes]
+        # walk the way, dropping a pole every POLE_SPACING metres: left side, or the outer (right) kerb of a one-way
+        # carriageway, so poles don't land in the median of a dual road
+        side = -1.0 if t.get("oneway") == "yes" else 1.0
+        spots = []; carry = POLE_SPACING * 0.5
+        for a, b in zip(pts, pts[1:]):
+            L = math.dist(a, b)
+            if L < 0.5: continue
+            ux, uz = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            k = carry
+            while k < L:
+                off = w / 2 + 1.8          # just outside on_road()'s kerb margin
+                spots.append((a[0] + ux * k + uz * off * side, a[1] + uz * k - ux * off * side, ux, uz))
+                k += POLE_SPACING
+            carry = k - L
+        prev = None
+        for x, z, ux, uz in spots:
+            ok = not on_road((x, z), True) and not (len(cb) and ((cb[:, 0] - 0.5 < x) & (x < cb[:, 2] + 0.5) & (cb[:, 1] - 0.5 < z) & (z < cb[:, 3] + 0.5)).any())
+            if not ok: prev = None; continue
+            post(x, z); n_poles += 1
+            ax, az = -uz * 0.9, ux * 0.9          # cross-arm across the road direction
+            mesh.quad((x - ax, 9.0, z - az), (x - ax, 9.12, z - az), (x + ax, 9.12, z + az), (x + ax, 9.0, z + az), POLE_COL)
+            if prev and math.dist(prev[:2], (x, z)) < POLE_SPACING * 1.3:
+                px, pz, pax, paz = prev
+                for f in (-1, 0, 1):
+                    wire((px + pax * f, 9.15, pz + paz * f), (x + ax * f, 9.15, z + az * f), 0.55)
+                wire((px, 6.8, pz), (x, 6.8, z), 0.8)
+                # collider boxes along the span (a box round the wire bundle every ~5 m)
+                n = max(2, int(math.dist((px, pz), (x, z)) / 5))
+                for k in range(n):
+                    t0, t1 = k / n, (k + 1) / n
+                    xa, za = px + (x - px) * t0, pz + (z - pz) * t0; xb, zb = px + (x - px) * t1, pz + (z - pz) * t1
+                    sag = 0.55 * 4 * ((t0 + t1) / 2) * (1 - (t0 + t1) / 2)
+                    colliders.append((min(xa, xb) - 0.5, 8.9 - sag, min(za, zb) - 0.5, max(xa, xb) + 0.5, 9.35 - sag, max(za, zb) + 0.5))
+            prev = (x, z, ax, az)
+    return n_poles
 
 
 # ------------------------------------------------------------------ main build
@@ -286,7 +371,7 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
     skip = set(skip)
     proj = Proj(bounds)
     rnd = random.Random(seed)
-    layers = {"buildings": Mesh(), "roads": Mesh(), "areas": Mesh(), "trees": Mesh()}
+    layers = {"buildings": Mesh(), "roads": Mesh(), "areas": Mesh(), "trees": Mesh(), "wires": Mesh()}
     colliders, landmarks = [], []
 
     # areas first
@@ -300,7 +385,7 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
                 col, y = AREAS[(k, tags.get(k))]
                 flat_poly(layers["areas"], o, hs, y, col)
                 if tags.get(k) in ("park", "forest", "wood", "garden"):
-                    tree_zones.append((o, hs, 9.0 if tags.get(k) in ("forest", "wood") else 13.0))
+                    tree_zones.append((o, hs, 13.0 if tags.get(k) in ("forest", "wood") else 17.0))
                 break
 
     # buildings (building:part replaces its parent outline, like OSM 3D renderers)
@@ -418,11 +503,14 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
         w = ROAD[cls][0]; lanes = num(t.get("lanes"))
         if lanes and cls in DASHED: w = max(w * 0.6, lanes * 3.3)
         pts = [proj(*nodes[r]) for r in nds if r in nodes]
-        segs += [(a[0], a[1], b[0], b[1], w / 2 + 1.5) for a, b in zip(pts, pts[1:])]
-    S = np.array(segs) if segs else np.zeros((0, 5))
-    def on_road(p):
-        if not len(S): return False
-        ax, az, bx, bz, hw = S.T; dx, dz = bx - ax, bz - az
+        walk = 1.0 if cls in WALKWAYS else 0.0
+        segs += [(a[0], a[1], b[0], b[1], w / 2 + 1.5, walk) for a, b in zip(pts, pts[1:])]
+    S6 = np.array(segs) if segs else np.zeros((0, 6))
+    S = S6[:, :5]; SC = S6[S6[:, 5] == 0][:, :5]     # all ribbons / car roads only (street trees and poles may stand on footpaths)
+    def on_road(p, cars_only=False):
+        R = SC if cars_only else S
+        if not len(R): return False
+        ax, az, bx, bz, hw = R.T; dx, dz = bx - ax, bz - az
         t = np.clip(((p[0] - ax) * dx + (p[1] - az) * dz) / np.maximum(dx * dx + dz * dz, 1e-9), 0, 1)
         return bool((np.hypot(ax + t * dx - p[0], az + t * dz - p[1]) < hw).any())
     keep = []
@@ -449,25 +537,32 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
             while k < L - 3:
                 for side in (-1, 1):
                     off = w / 2 + 2.6
-                    street.append((a[0] + ux * k - uz * off * side + rnd.uniform(-0.8, 0.8), a[1] + uz * k + ux * off * side + rnd.uniform(-0.8, 0.8)))
-                k += 14.0 * rnd.uniform(0.85, 1.15)
+                    street.append((a[0] + ux * k - uz * off * side + rnd.uniform(-0.8, 0.8), a[1] + uz * k + ux * off * side + rnd.uniform(-0.8, 0.8),
+                                   math.atan2(-ux * side, uz * side)))     # direction from the tree toward the road
+                k += 19.0 * rnd.uniform(0.85, 1.15)
     placed = [(x, z) for x, z in keep]
     st = []
     for p in street:
         if any(math.hypot(p[0] - cx, p[1] - cz) < cr for cx, cz, cr in clear): continue
         if len(cb) and ((cb[:, 0] - 1.5 < p[0]) & (p[0] < cb[:, 2] + 1.5) & (cb[:, 1] - 1.5 < p[1]) & (p[1] < cb[:, 3] + 1.5)).any(): continue
-        if on_road(p): continue
+        if on_road(p, True): continue
         st.append(p)
     rnd.shuffle(st)
     for p in st:                              # no two trees closer than 6 m
         if len(keep) >= MAX_TREES + MAX_STREET_TREES: break
-        if any(math.hypot(p[0] - q[0], p[1] - q[1]) < 6 for q in placed): continue
-        placed.append(p); keep.append(p)
-    for (x, z) in keep:
-        h = rnd.uniform(7, 13)
-        tree(layers["trees"], x, z, h, rnd)
-        colliders.append((x - h * 0.35, h * 0.45, z - h * 0.35, x + h * 0.35, h, z + h * 0.35))    # crown
-        colliders.append((x - 0.3, 0, z - 0.3, x + 0.3, h * 0.45, z + 0.3))                        # trunk
+        if any(math.hypot(p[0] - q[0], p[1] - q[1]) < 10 for q in placed): continue
+        placed.append(p[:2]); keep.append(p)
+    for spot in keep:
+        x, z = spot[0], spot[1]; lean = spot[2] if len(spot) > 2 else None
+        h = rnd.uniform(12, 18)
+        cr = h * rnd.uniform(0.55, 0.7)
+        if len(cb):   # crowns stop short of building walls
+            dx = np.maximum(np.maximum(cb[:, 0] - x, x - cb[:, 2]), 0); dz = np.maximum(np.maximum(cb[:, 1] - z, z - cb[:, 3]), 0)
+            cr = float(max(3.5, min(cr, np.min(np.hypot(dx, dz)) + 1.5)))
+        tree(layers["trees"], x, z, h, cr, rnd, lean)
+        colliders.append((x - cr * 0.75, h * 0.62, z - cr * 0.75, x + cr * 0.75, h, z + cr * 0.75))    # crown (you can fly under it)
+        colliders.append((x - 0.4, 0, z - 0.4, x + 0.4, h * 0.62, z + 0.4))                            # trunk
+    n_poles = poles_and_wires(layers["wires"], colliders, ways, nodes, proj, on_road, cb, rnd)
 
     # centre lines of named roads for traffic (one-way ways keep their driving direction)
     path_out = {}
@@ -525,7 +620,7 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
         "bounds_latlon": bounds, "centre_latlon": [proj.lat0, proj.lon0],
         "size_m": [round(abs(xs1 - xs0), 1), round(abs(zs1 - zs0), 1)],
         "extent": [round(min(xs0, xs1), 1), round(min(zs0, zs1), 1), round(max(xs0, xs1), 1), round(max(zs0, zs1), 1)],
-        "buildings": count_b, "roads": count_r, "trees": len(keep), "colliders": len(colliders),
+        "buildings": count_b, "roads": count_r, "trees": len(keep), "poles": n_poles, "colliders": len(colliders),
         "triangles": {k: len(m.v) // 3 for k, m in layers.items()},
         "landmarks": sorted(landmarks, key=lambda l: -l["height"])[:60],
         "paths": path_out,

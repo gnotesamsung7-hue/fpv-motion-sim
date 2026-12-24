@@ -370,6 +370,8 @@ object Scenarios {
         // Quezon Memorial Shrine, its plaza and the QC sign: Blender model (models/city/make_qc_shrine.py)
         // on the spot OpenStreetMap gives the shrine (its OSM outlines are left out of the city file)
         CityModels.qcShrine?.let { CityModels.placed(it, -253.7f, 83.83f) }?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
+        // Quezon City Hall, just past the map's south edge at its real spot (own model, already in level coordinates)
+        CityModels.qcCityHall?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
         // Traffic on Elliptical Road (one-way, counter-clockwise): three Suzuki Every minivans, the sports car, Towner and Hijet
         city?.let { CityModels.path(it, "Elliptical Road") }?.let { (pts, _) -> traffic(k, pts) }
         // Traffic on the avenues: each one-way side of the dual roads, from the city file (osm_city.py --carriageways)
