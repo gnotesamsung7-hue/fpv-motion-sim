@@ -63,7 +63,15 @@ AREAS = {  # (tag, value): (colour, layer height)
     ("landuse", "construction"): (0xA48E6E, 0.025), ("leisure", "promenade"): (0xC8BEAA, 0.045), ("place", "square"): (0xC8BEAA, 0.045),
 }
 TREE_TRUNK, TREE_LEAF = 0x6B4E32, 0x3F7A34
-MAX_TREES = 1100
+MAX_TREES = 1100          # park and wood trees
+MAX_STREET_TREES = 1300   # trees lining the big roads
+STREET_TREE_ROADS = {"trunk", "primary", "secondary", "tertiary"}
+# walls get a random colour from these when OSM gives none (ordinary buildings), glass for tall ones
+WALL_PALETTE = [0xE9E4DA, 0xDCCDB2, 0xC9CED3, 0xE3C9A8, 0xBFAE97, 0xCFD8CF, 0xD9BBA2, 0xE6DFC8]
+GLASS_PALETTE = [0x5E7F99, 0x6C8FA3, 0x4F6E80, 0x7FA0A8, 0x6A7F8F]
+PLAIN_KINDS = {"yes", "house", "residential", "detached", "apartments", "terrace", "commercial", "retail", "office", "default"}
+NO_WINDOWS = {"roof", "shed", "garage", "hut", "kiosk", "toilets", "construction", "carport", "greenhouse"}
+WALL_EMIT = 2.0           # marks building walls: the app's shader draws windows on them
 
 
 # ------------------------------------------------------------------ OSM reading
@@ -207,7 +215,7 @@ def flat_poly(mesh, outer, holes, y, col, emit=0.0):
         mesh.tri(A, B, C, col, emit)
 
 
-def extrude(mesh, outer, holes, y0, y1, wall, roof):
+def extrude(mesh, outer, holes, y0, y1, wall, roof, wall_emit=0.0):
     for ring in [outer] + holes:
         n = len(ring)
         ccw = area2(ring) > 0      # in X-east/Z-south space
@@ -216,7 +224,7 @@ def extrude(mesh, outer, holes, y0, y1, wall, roof):
             if not ccw: a, b = b, a
             # outward wall: for counter-clockwise rings in (x, z) the outside is on the left of a->b... pick by test
             A0, B0, B1, A1 = (a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1])
-            mesh.quad(A0, A1, B1, B0, wall)
+            mesh.quad(A0, A1, B1, B0, wall, wall_emit)
     flat_poly(mesh, outer, holes, y1, roof)
 
 
@@ -273,7 +281,7 @@ def tree(mesh, x, z, h, rnd):
 
 
 # ------------------------------------------------------------------ main build
-def build(path, seed=7, skip=(), clear=(), paths=()):
+def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
     nodes, ntags, ways, rels, bounds = load(path)
     skip = set(skip)
     proj = Proj(bounds)
@@ -319,9 +327,14 @@ def build(path, seed=7, skip=(), clear=(), paths=()):
         y0 = num(tags.get("min_height")) or ((num(tags.get("building:min_level")) or 0) * LEVEL_H)
         if kind == "roof": y0 = max(y0, h - 0.6)
         col = tags.get("building:colour")
-        wall = int(col[1:], 16) if col and col.startswith("#") and len(col) == 7 else BUILDING_COLORS.get(kind, BUILDING_COLORS["default"])
-        wall = shade(wall, 0.92 + 0.16 * random.Random(pid + "c").random())
-        extrude(layers["buildings"], o, hs, y0, h, wall, shade(wall, 0.78))
+        r_c = random.Random(pid + "c")
+        if col and col.startswith("#") and len(col) == 7: wall = int(col[1:], 16)
+        elif h >= 24: wall = r_c.choice(GLASS_PALETTE)                    # towers: glass
+        elif kind in PLAIN_KINDS or kind not in BUILDING_COLORS: wall = r_c.choice(WALL_PALETTE)
+        else: wall = BUILDING_COLORS[kind]
+        wall = shade(wall, 0.92 + 0.16 * r_c.random())
+        windows = h - y0 >= 3.0 and kind not in NO_WINDOWS
+        extrude(layers["buildings"], o, hs, y0, h, wall, shade(wall, 0.78), WALL_EMIT if windows else 0.0)
         colliders += boxes_for(o, hs, y0, h)
         count_b += 1
         if tags.get("name"):
@@ -420,6 +433,36 @@ def build(path, seed=7, skip=(), clear=(), paths=()):
         if on_road(p): continue
         keep.append(p)
     rnd.shuffle(keep); keep = keep[:MAX_TREES]
+    # street trees: both sides of the big roads, every ~14 m, just off the kerb
+    street = []
+    for wid, (nds, t) in ways.items():
+        hw = t.get("highway"); cls = LINK_OF.get(hw, hw)
+        if cls not in STREET_TREE_ROADS or t.get("tunnel") or t.get("bridge"): continue
+        w = ROAD[cls][0]; lanes = num(t.get("lanes"))
+        if lanes and cls in DASHED: w = max(w * 0.6, lanes * 3.3)
+        pts = [proj(*nodes[r]) for r in nds if r in nodes]
+        for a, b in zip(pts, pts[1:]):
+            L = math.dist(a, b)
+            if L < 1: continue
+            ux, uz = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            k = 7.0
+            while k < L - 3:
+                for side in (-1, 1):
+                    off = w / 2 + 2.6
+                    street.append((a[0] + ux * k - uz * off * side + rnd.uniform(-0.8, 0.8), a[1] + uz * k + ux * off * side + rnd.uniform(-0.8, 0.8)))
+                k += 14.0 * rnd.uniform(0.85, 1.15)
+    placed = [(x, z) for x, z in keep]
+    st = []
+    for p in street:
+        if any(math.hypot(p[0] - cx, p[1] - cz) < cr for cx, cz, cr in clear): continue
+        if len(cb) and ((cb[:, 0] - 1.5 < p[0]) & (p[0] < cb[:, 2] + 1.5) & (cb[:, 1] - 1.5 < p[1]) & (p[1] < cb[:, 3] + 1.5)).any(): continue
+        if on_road(p): continue
+        st.append(p)
+    rnd.shuffle(st)
+    for p in st:                              # no two trees closer than 6 m
+        if len(keep) >= MAX_TREES + MAX_STREET_TREES: break
+        if any(math.hypot(p[0] - q[0], p[1] - q[1]) < 6 for q in placed): continue
+        placed.append(p); keep.append(p)
     for (x, z) in keep:
         h = rnd.uniform(7, 13)
         tree(layers["trees"], x, z, h, rnd)
@@ -443,6 +486,39 @@ def build(path, seed=7, skip=(), clear=(), paths=()):
         path_out[name] = {"closed": bool(loops), "lanes": lanes, "oneway": ow is not None,
                           "points": [[round(x, 1), round(z, 1)] for x, z in (pts[:-1] if loops else pts)]}
 
+    # one-way carriageways of dual roads (avenues): each direction chained into its own driving line, "Name#1", "Name#2"...
+    for name in carriageways:
+        segs = []
+        for wid, (nds, t) in ways.items():
+            if t.get("name") != name or not t.get("highway") or t.get("oneway") not in ("yes", "-1"): continue
+            segs.append(((nds[::-1] if t.get("oneway") == "-1" else list(nds)), num(t.get("lanes")) or 2))
+        chains = []
+        while segs:
+            line, lanes = segs.pop(0); grew = True
+            while grew:
+                grew = False
+                for i, (nds, ln) in enumerate(segs):
+                    if nds[0] == line[-1]: line += nds[1:]; lanes = max(lanes, ln); segs.pop(i); grew = True; break
+                    if nds[-1] == line[0]: line = nds[:-1] + line; lanes = max(lanes, ln); segs.pop(i); grew = True; break
+            pts = [proj(*nodes[r]) for r in line if r in nodes]
+            # keep the longest run inside the map area (ways run on past the export's edge, with no city there)
+            ex0, ez0 = proj(bounds[0], bounds[1]); ex1, ez1 = proj(bounds[2], bounds[3])
+            lox, hix, loz, hiz = min(ex0, ex1), max(ex0, ex1), min(ez0, ez1), max(ez0, ez1)
+            runs, cur = [], []
+            for q in pts:
+                if lox <= q[0] <= hix and loz <= q[1] <= hiz: cur.append(q)
+                else:
+                    if cur: runs.append(cur)
+                    cur = []
+            if cur: runs.append(cur)
+            if not runs: continue
+            pts = max(runs, key=lambda r: sum(math.dist(a, b) for a, b in zip(r, r[1:])))
+            L = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+            if L >= 120: chains.append((L, pts, lanes))
+        for i, (L, pts, lanes) in enumerate(sorted(chains, key=lambda c: -c[0])):
+            path_out[f"{name}#{i + 1}"] = {"closed": False, "lanes": int(lanes), "oneway": True, "length": round(L, 1),
+                                           "points": [[round(x, 1), round(z, 1)] for x, z in pts]}
+
     xs0, zs0 = proj(bounds[0], bounds[1]); xs1, zs1 = proj(bounds[2], bounds[3])
     info = {
         "source": os.path.basename(path), "credit": "Map data (c) OpenStreetMap contributors, ODbL",
@@ -465,7 +541,7 @@ def write_fpvsim(path, layers, colliders, info):
     v = np.concatenate([m.array() for m in layers.values()])
     rec = np.zeros(len(v), dtype=[("p", "<f4", 3), ("n", "i1", 3), ("c", "u1", 3), ("e", "u1"), ("pad", "u1")])
     rec["p"] = v[:, 0:3]; rec["n"] = np.round(v[:, 3:6] * 127).astype(np.int8)
-    rec["c"] = np.clip(np.round(v[:, 6:9] * 255), 0, 255).astype(np.uint8); rec["e"] = (v[:, 9] > 0.5).astype(np.uint8)
+    rec["c"] = np.clip(np.round(v[:, 6:9] * 255), 0, 255).astype(np.uint8); rec["e"] = np.where(v[:, 9] > 1.5, 2, v[:, 9] > 0.5).astype(np.uint8)   # 2 = building wall (windows)
     c = np.array(colliders, dtype=np.float32).reshape(-1, 6)
     js = json.dumps(info, separators=(",", ":")).encode()
     with open(path, "wb") as f:
@@ -510,11 +586,13 @@ def main():
     ap.add_argument("--skip", default="", help="OSM ids to leave out, e.g. w5137720,r84614")
     ap.add_argument("--clear", default="", help="tree-free circles x,z,r;x,z,r in metres")
     ap.add_argument("--paths", default="", help='road names to export for traffic, e.g. "Elliptical Road;Quezon Avenue"')
+    ap.add_argument("--carriageways", default="", help='dual roads: each one-way direction becomes "Name#1", "Name#2"... for traffic')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     clear = [tuple(float(v) for v in c.split(",")) for c in a.clear.split(";") if c.strip()]
     layers, colliders, info = build(a.osm, skip=[x.strip() for x in a.skip.split(",") if x.strip()], clear=clear,
-                                    paths=[x.strip() for x in a.paths.split(";") if x.strip()])
+                                    paths=[x.strip() for x in a.paths.split(";") if x.strip()],
+                                    carriageways=[x.strip() for x in a.carriageways.split(";") if x.strip()])
     info["skipped"] = a.skip; info["clear"] = clear
     f = a.formats.split(",")
     if "fpvsim" in f: write_fpvsim(os.path.join(a.out, a.name + ".fpvsim.bin"), layers, colliders, info)

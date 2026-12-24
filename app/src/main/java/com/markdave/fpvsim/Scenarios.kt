@@ -3,6 +3,7 @@ package com.markdave.fpvsim
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -371,6 +372,8 @@ object Scenarios {
         CityModels.qcShrine?.let { CityModels.placed(it, -253.7f, 83.83f) }?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
         // Traffic on Elliptical Road (one-way, counter-clockwise): three Suzuki Every minivans, the sports car, Towner and Hijet
         city?.let { CityModels.path(it, "Elliptical Road") }?.let { (pts, _) -> traffic(k, pts) }
+        // Traffic on the avenues: each one-way side of the dual roads, from the city file (osm_city.py --carriageways)
+        if (city != null) for ((name, cars) in AVENUE_CARS) CityModels.path(city, name)?.let { (pts, lanes) -> avenueTraffic(k, pts, lanes, cars) }
         // Start on the path south of the Quezon Memorial Shrine, facing north toward it (QC sign in front)
         return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), CITY_DAY, drone = "avata")
     }
@@ -396,6 +399,52 @@ object Scenarios {
                 pose.x = tmp[0] - tmp[3] * lane[l]; pose.z = tmp[1] + tmp[2] * lane[l]
                 pose.yaw = Math.toDegrees(atan2(-tmp[2], -tmp[3]).toDouble()).toFloat()
                 col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, model.height, pose.z + half)
+            }
+        }
+    }
+
+    /** Which cars drive each avenue side (mostly the light Suzuki Every to keep the level fast on phones). */
+    private val AVENUE_CARS = listOf(
+        "Commonwealth Avenue#1" to listOf("every", "hijet"), "Commonwealth Avenue#2" to listOf("every", "every"),
+        "Quezon Avenue#2" to listOf("every", "sportscar"), "Quezon Avenue#4" to listOf("every"),      // the 4-lane main roads
+        "North Avenue#1" to listOf("every"), "North Avenue#2" to listOf("every"),
+    )
+
+    /** Cars driving one way along an open road line; at the end of the line a car starts again at its beginning (hidden for the jump). */
+    private fun avenueTraffic(k: Kit, pts: List<FloatArray>, lanes: Int, cars: List<String>) {
+        val acc = FloatArray(pts.size)
+        for (i in 1 until pts.size) acc[i] = acc[i - 1] + hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+        val length = acc.last()
+        if (length < 50f) return
+        fun at(d: Float, out: FloatArray) {
+            val dd = d.coerceIn(0f, length)
+            var i = 1
+            while (i < pts.size - 1 && acc[i] < dd) i++
+            val f = ((dd - acc[i - 1]) / max(acc[i] - acc[i - 1], 1e-3f)).coerceIn(0f, 1f)
+            out[0] = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f; out[1] = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f
+        }
+        val n = lanes.coerceIn(2, 5)
+        for ((ci, name) in cars.withIndex()) {
+            val model = CarModels.cars[name] ?: continue
+            val lane = ((ci % n) - (n - 1) / 2f) * 3.2f
+            val speed = 13f - 2f * ci                                   // 47 km/h, 40 km/h
+            var dist = length * (0.15f + 0.5f * ci)
+            var lastT = -1f
+            val a = FloatArray(2); val b = FloatArray(2)
+            val half = max(1.2f, model.length * 0.37f)
+            k.dynamicMesh(model.tris) { t, pose, col ->
+                val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                lastT = t
+                dist += speed * dt
+                if (dist > length) dist -= length
+                at(dist - 3f, a); at(dist + 3f, b)
+                val tx = b[0] - a[0]; val tz = b[1] - a[1]; val tl = max(hypot(tx, tz), 1e-3f)
+                val ux = tx / tl; val uz = tz / tl
+                pose.x = (a[0] + b[0]) / 2 - uz * lane; pose.z = (a[1] + b[1]) / 2 + ux * lane
+                pose.yaw = Math.toDegrees(atan2(-ux, -uz).toDouble()).toFloat()
+                pose.visible = dist > 4f && dist < length - 4f
+                if (pose.visible) col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, model.height, pose.z + half)
+                else col!!.set(0f, -99f, 0f, 0f, -98f, 0f)
             }
         }
     }

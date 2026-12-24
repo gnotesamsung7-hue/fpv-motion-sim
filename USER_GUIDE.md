@@ -135,7 +135,7 @@ Tap the level name at the top of the flight screen. A list opens.
 - **Arena**: glowing racing gates and towers.
 - **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
 - **Holo Drift Chase (Avata)**: chase the sports car, Towner and Hijet, in neon, drifting around a track. Fly under the 5 bridges.
-- **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road. Buildings, roads, parks and trees come from OpenStreetMap.
+- **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road and along Commonwealth, Quezon and North Avenue. Buildings have rows of windows, tall ones are glass, and trees line the big roads. Buildings, roads, parks and trees come from OpenStreetMap.
 - **Death Star (Practice)**: fly in space around a Death Star 1 km across. Ships fly loops around it at real size (see below).
 
 ## Fly the Death Star
@@ -376,6 +376,7 @@ Tap **Share link** to send it in a message.
 - Try the **Neo** in **Tight** gaps. It is the smallest drone.
 - In Quezon City, climb to about 60 m. Fly between the three towers of the shrine, just under the angels.
 - Follow a minivan round Elliptical Road at 5 to 10 m. The cars are solid, so keep your distance.
+- Fly low down Commonwealth Avenue between the rows of trees. Chase a minivan heading out of the circle.
 - In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
 - On the Death Star, fly the trench just above the floor. Then pull up and join the Falcon's loop.
 - Slow down before each tunnel window. Line up first, then push through.
@@ -408,6 +409,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.6.3 – 24 December 2026 (phone and Windows)
+Gabriel FPV Sim 2.7.0 – 24 December 2026 (phone and Windows)
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

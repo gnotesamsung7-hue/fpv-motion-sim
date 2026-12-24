@@ -167,7 +167,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     private var program = 0
     private var uMvp = 0; private var uModel = 0; private var uSunDir = 0; private var uSunCol = 0; private var uAmb = 0
-    private var uFogCol = 0; private var uFogDen = 0; private var uCam = 0; private var uAlpha = 0; private var uTint = 0
+    private var uFogCol = 0; private var uFogDen = 0; private var uCam = 0; private var uAlpha = 0; private var uTint = 0; private var uNight = 0
     private var holoProgram = 0
     private var hMvp = 0; private var hModel = 0; private var hCam = 0; private var hCol = 0; private var hTime = 0; private var hScan = 0; private var hLight = 0
 
@@ -199,20 +199,41 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     private val fs = """#version 300 es
         precision mediump float;
-        in vec3 vNor; in vec3 vCol; in float vEmit; in vec3 vWorld;
+        in vec3 vNor; in vec3 vCol; in float vEmit; in highp vec3 vWorld;
         uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uAmb;
-        uniform vec3 uFogCol; uniform float uFogDen; uniform vec3 uCam; uniform float uAlpha; uniform vec3 uTint;
+        uniform vec3 uFogCol; uniform float uFogDen; uniform highp vec3 uCam; uniform float uAlpha; uniform vec3 uTint;
+        uniform float uNight;
         out vec4 outColor;
         void main() {
             vec3 n = normalize(vNor);
             if (!gl_FrontFacing) n = -n;
+            vec3 base = vCol; float emit = vEmit; vec3 glow = vec3(0.0);
+            if (vEmit > 1.5) {
+                // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position
+                emit = 0.0;
+                if (abs(n.y) < 0.4) {
+                    highp vec2 cell = vec2(dot(vWorld.xz, normalize(vec2(-n.z, n.x))) / 2.8, vWorld.y / 3.2);
+                    highp vec2 id = floor(cell);
+                    vec2 q = fract(cell);
+                    float win = id.y < 1.0
+                        ? step(0.08, q.x) * step(q.x, 0.92) * step(0.12, q.y) * step(q.y, 0.75)     // shop fronts
+                        : step(0.2, q.x) * step(q.x, 0.8) * step(0.28, q.y) * step(q.y, 0.82);
+                    float aa = clamp(1.6 - 2.0 * max(fwidth(cell.x), fwidth(cell.y)), 0.0, 1.0);   // far away: blend to the average
+                    win = mix(0.33, win, aa);
+                    highp float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
+                    float facing = 1.0 - abs(dot(n, normalize(uCam - vWorld)));
+                    vec3 glass = mix(vec3(0.13, 0.19, 0.27), uFogCol, 0.2 + 0.55 * facing * facing);
+                    base = mix(vCol, glass * (0.85 + 0.3 * h), win);
+                    glow = vec3(1.0, 0.76, 0.45) * win * step(0.55, h) * uNight;
+                }
+            }
             float d = max(dot(n, normalize(uSunDir)), 0.0);
             float hemi = 0.55 + 0.45 * n.y;
-            vec3 lit = vCol * (uAmb * hemi * 0.8 + uSunCol * d * 0.75);
-            vec3 c = mix(lit, vCol, vEmit);
+            vec3 lit = base * (uAmb * hemi * 0.8 + uSunCol * d * 0.75);
+            vec3 c = mix(lit, base, emit) + glow;
             float dist = length(vWorld - uCam);
             float f = 1.0 - exp(-uFogDen * dist);
-            f *= (1.0 - 0.6 * vEmit);
+            f *= (1.0 - 0.6 * min(emit + glow.r, 1.0));
             c = mix(c, uFogCol, clamp(f, 0.0, 1.0));
             outColor = vec4(c * uTint, uAlpha);
         }"""
@@ -255,6 +276,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         uAmb = GLES30.glGetUniformLocation(program, "uAmb")
         uFogCol = GLES30.glGetUniformLocation(program, "uFogCol")
         uFogDen = GLES30.glGetUniformLocation(program, "uFogDen")
+        uNight = GLES30.glGetUniformLocation(program, "uNight")
         uCam = GLES30.glGetUniformLocation(program, "uCam")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
         uTint = GLES30.glGetUniformLocation(program, "uTint")
@@ -880,6 +902,9 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val env = sc.env
         GLES30.glUniform3f(uSunDir, env.sunDir[0], env.sunDir[1], env.sunDir[2])
         setColor(uSunCol, env.sun); setColor(uAmb, env.ambient); setColor(uFogCol, env.fog)
+        // lit windows: none by day, some at golden hour, most at night (from how bright the sun is)
+        val sunLum = (0.3f * (env.sun shr 16 and 255) + 0.59f * (env.sun shr 8 and 255) + 0.11f * (env.sun and 255)) / 255f
+        GLES30.glUniform1f(uNight, ((0.95f - sunLum) / 0.5f).coerceIn(0f, 1f))
         GLES30.glUniform3f(uCam, ex, ey, ez)
         GLES30.glUniform1f(uAlpha, 1f)
         GLES30.glUniform3f(uTint, 1f, 1f, 1f)
