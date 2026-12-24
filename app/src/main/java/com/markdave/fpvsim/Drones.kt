@@ -5,6 +5,9 @@ import kotlin.math.max
 /**
  * The drones you can fly. Speeds are relative to the Avata (from DJI's published top speeds):
  * Neo 12 m/s in Sport vs Avata 2 16 m/s; Avata 360 18 m/s but heavier (455 g), so a bit more inertia.
+ * The four ships (Death Star stage files, Mark's STLs) fly at their real size: [size] is their length,
+ * [radius] a hitbox that fits their body; they are faster and slower to turn than the drones.
+ * The DeLorean tops out at 141 km/h in Sport: 88 mph.
  */
 enum class DroneKind(
     val key: String,          // model file assets/<key>.json
@@ -16,13 +19,21 @@ enum class DroneKind(
 ) {
     NEO("neo", "DJI Neo", 0.32f, 0.11f, 0.75f, 1.25f),
     AVATA("avata", "DJI Avata", 0.36f, 0.15f, 1.0f, 1.0f),
-    AVATA360("avata360", "DJI Avata 360", 0.40f, 0.17f, 1.05f, 0.85f);
+    AVATA360("avata360", "DJI Avata 360", 0.40f, 0.17f, 1.05f, 0.85f),
+    FALCON("falcon", "Millennium Falcon", 34.75f, 12.0f, 3.0f, 0.45f),
+    XWING("xwing", "X-wing", 13.4f, 5.0f, 3.5f, 0.8f),
+    TIE("tie", "TIE fighter", 7.24f, 3.3f, 3.5f, 0.95f),
+    DELOREAN("delorean", "DeLorean", 4.3f, 1.3f, 1.41f, 0.9f);
 
     /** Scans and model: the Neo's nose is +Z, the Avata and Avata 360 face -Z. */
     val noseSign get() = if (this == NEO) -1f else 1f
 
+    /** A ship (real-size model from assets/ship_<key>.fpvsim.bin), not a DJI drone. */
+    val isShip get() = ordinal >= FALCON.ordinal
+
     companion object {
         fun of(key: String?) = values().firstOrNull { it.key == key }
+        val DRONES get() = values().filter { !it.isShip }     // the title-screen hologram shows these
     }
 }
 

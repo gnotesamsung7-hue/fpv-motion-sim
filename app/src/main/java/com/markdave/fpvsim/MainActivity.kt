@@ -429,14 +429,14 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
 
     private fun updateHoloLabels(right: View = title) {
         val now = DroneKind.of(renderer.holoDrone) ?: DroneKind.NEO
-        val next = DroneKind.values()[(now.ordinal + 1) % DroneKind.values().size]
+        val next = DroneKind.DRONES[(DroneKind.DRONES.indexOf(now) + 1) % DroneKind.DRONES.size]
         holoBadge.text = "HOLO VIEW // ${now.label.uppercase()}"
         right.findViewWithTag<Button>("holoSwitch")?.text = "Show ${next.label.removePrefix("DJI ")}"
     }
 
     private fun switchHoloDrone() {
         val now = DroneKind.of(renderer.holoDrone) ?: DroneKind.NEO
-        renderer.holoDrone = DroneKind.values()[(now.ordinal + 1) % DroneKind.values().size].key
+        renderer.holoDrone = DroneKind.DRONES[(DroneKind.DRONES.indexOf(now) + 1) % DroneKind.DRONES.size].key
         prefs.edit().putString("holoDrone", renderer.holoDrone).apply()
         updateHoloLabels()
     }

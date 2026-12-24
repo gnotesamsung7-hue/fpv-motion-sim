@@ -43,7 +43,8 @@ class Aabb(
  * Surface radius of a big round body (the Death Star) on a latitude/longitude grid, from make_deathstar.py.
  * Row j = latitude -90 + j * step, column i = longitude i * step, longitude = atan2(z, x); values in decimetres.
  */
-class RadiusMap(val cols: Int, val rows: Int, val step: Float, private val r: ShortArray) {
+class RadiusMap(val cols: Int, val rows: Int, val step: Float, private val r: ShortArray, val latMin: Float = -90f) {
+    val latMax get() = latMin + (rows - 1) * step
     val max: Float = r.maxOf { it.toInt() and 0xFFFF } / 10f
     private fun at(i: Int, j: Int) = (r[j.coerceIn(0, rows - 1) * cols + Math.floorMod(i, cols)].toInt() and 0xFFFF) / 10f
 
@@ -52,7 +53,7 @@ class RadiusMap(val cols: Int, val rows: Int, val step: Float, private val r: Sh
         val lat = Math.toDegrees(asin(uy.coerceIn(-1f, 1f)).toDouble()).toFloat()
         var lon = Math.toDegrees(atan2(uz, ux).toDouble()).toFloat()
         if (lon < 0f) lon += 360f
-        val fj = (lat + 90f) / step; val fi = lon / step
+        val fj = (lat - latMin) / step; val fi = lon / step
         val j = floor(fj).toInt(); val i = floor(fi).toInt(); val tj = fj - j; val ti = fi - i
         return (at(i, j) * (1 - ti) + at(i + 1, j) * ti) * (1 - tj) + (at(i, j + 1) * (1 - ti) + at(i + 1, j + 1) * ti) * tj
     }
@@ -63,8 +64,16 @@ class RadiusMap(val cols: Int, val rows: Int, val step: Float, private val r: Sh
  * except inside [hole] (the tunnel, which has its own box walls). Only the outer [skin] metres push you out,
  * so the rooms deep inside are free.
  */
-class StationShell(val cx: Float, val cy: Float, val cz: Float, val map: RadiusMap, val hole: Aabb, val skin: Float = 40f) {
+class StationShell(
+    val cx: Float, val cy: Float, val cz: Float, val map: RadiusMap, val hole: Aabb, val skin: Float = 40f,
+    val band: RadiusMap? = null,      // finer map of the trench band round the equator, used where it covers
+) {
     private val n = FloatArray(3)
+    private val bandSin = band?.let { sin(Math.toRadians((minOf(-it.latMin, it.latMax) - it.step).toDouble())).toFloat() } ?: -1f
+    val max: Float = maxOf(map.max, band?.max ?: 0f)
+
+    fun radius(ux: Float, uy: Float, uz: Float): Float =
+        if (band != null && abs(uy) < bandSin) band.radius(ux, uy, uz) else map.radius(ux, uy, uz)
 
     /** Surface normal at direction u with surface radius rs (from the slope of the radius map). */
     fun normal(ux: Float, uy: Float, uz: Float, rs: Float): FloatArray {
@@ -72,8 +81,8 @@ class StationShell(val cx: Float, val cy: Float, val cz: Float, val map: RadiusM
         val ex: Float; val ez: Float
         if (h > 1e-4f) { ex = -uz / h; ez = ux / h } else { ex = 1f; ez = 0f }         // east
         val nx = -uy * ux / max(h, 1e-4f); val nz = -uy * uz / max(h, 1e-4f); val ny = h  // north
-        val d = 0.005f
-        fun rAt(ax: Float, ay: Float, az: Float): Float { val l = sqrt(ax * ax + ay * ay + az * az); return map.radius(ax / l, ay / l, az / l) }
+        val d = if (band != null && abs(uy) < bandSin) 0.0012f else 0.005f
+        fun rAt(ax: Float, ay: Float, az: Float): Float { val l = sqrt(ax * ax + ay * ay + az * az); return radius(ax / l, ay / l, az / l) }
         val ge = (rAt(ux + ex * d, uy, uz + ez * d) - rs) / (d * rs)
         val gn = (rAt(ux + nx * d, uy + ny * d, uz + nz * d) - rs) / (d * rs)
         var ox = ux - ge * ex - gn * nx; var oy = uy - gn * ny; var oz = uz - ge * ez - gn * nz
@@ -130,6 +139,24 @@ class FpvPhysicsEngine {
     var nearestObstacle = 99f
     var ceiling = 120f                  // most levels; open-sky levels raise it
     var shell: StationShell? = null     // the Death Star surface, when flying there
+    /**
+     * Station "down" (Death Star): when set, gives the up direction at a point (away from the station), and the
+     * drone flies relative to it: turning is about that up, climb is along it, and the camera's horizon follows
+     * the station, so a trench floor is always below you. Null = the normal world up (every other level).
+     */
+    var upAt: ((Float, Float, Float, FloatArray) -> Unit)? = null
+    /**
+     * Orbital physics in space (Death Star): gravity GM / r^2 toward (0, 0, 0), no air, the trigger is thrust.
+     * It blends in between [orbitR0] and [orbitR1] from the centre; nearer the station the normal drone handling stays.
+     * 0 = off (every other level).
+     */
+    var orbitGM = 0f; var orbitR0 = 0f; var orbitR1 = 0f; var orbitSurface = 0f
+    var orbitBlend = 0f; private set        // 0 = drone handling, 1 = full orbital physics
+    var periapsis = 0f; private set         // lowest and highest height above the surface on this orbit (m)
+    var apoapsis = 0f; private set          // apoapsis < 0: escaping
+    val up = floatArrayOf(0f, 1f, 0f)       // current up (station mode)
+    val head = floatArrayOf(0f, 0f, -1f)    // current heading, level with up (station mode)
+    private val tmp3 = FloatArray(3)
 
     private var sThr = 0f; private var sPitch = 0f; private var sRoll = 0f; private var sJx = 0f; private var sJy = 0f
     private var lastClipTime = -10f
@@ -137,13 +164,38 @@ class FpvPhysicsEngine {
 
     fun reset(sx: Float, sy: Float, sz: Float, syaw: Float) {
         x = sx; y = sy; z = sz; yaw = syaw
+        head[0] = sin(syaw); head[1] = 0f; head[2] = -cos(syaw)
+        upAt?.let { f -> f(x, y, z, up); levelHead() }
         vx = 0f; vy = 0f; vz = 0f; camPitch = 0f; camRoll = 0f
         sThr = 0f; sPitch = 0f; sRoll = 0f; sJx = 0f; sJy = 0f
     }
 
     val speed get() = sqrt(vx * vx + vy * vy + vz * vz)
 
+    /** Re-level the heading against the current up (keeps it pointing the same way as up turns). */
+    private fun levelHead() {
+        val d = head[0] * up[0] + head[1] * up[1] + head[2] * up[2]
+        var hx = head[0] - d * up[0]; var hy = head[1] - d * up[1]; var hz = head[2] - d * up[2]
+        val l = sqrt(hx * hx + hy * hy + hz * hz)
+        if (l < 1e-3f) {   // heading lined up with up: pick any level direction
+            val ax = if (abs(up[1]) < 0.9f) 0f else 1f; val ay = if (abs(up[1]) < 0.9f) 1f else 0f
+            hx = ay * up[2]; hy = -ax * up[2]; hz = ax * up[1] - ay * up[0]
+            val l2 = sqrt(hx * hx + hy * hy + hz * hz); hx /= l2; hy /= l2; hz /= l2
+        } else { hx /= l; hy /= l; hz /= l }
+        head[0] = hx; head[1] = hy; head[2] = hz
+    }
+
+    /** Right = heading x up. */
+    fun right(out: FloatArray) {
+        out[0] = head[1] * up[2] - head[2] * up[1]; out[1] = head[2] * up[0] - head[0] * up[2]; out[2] = head[0] * up[1] - head[1] * up[0]
+    }
+
     fun forward(out: FloatArray) {
+        if (upAt != null) {
+            val c = cos(camPitch); val s = sin(camPitch)
+            for (i in 0..2) out[i] = head[i] * c + up[i] * s
+            return
+        }
         val cp = cos(camPitch)
         out[0] = sin(yaw) * cp; out[1] = sin(camPitch); out[2] = -cos(yaw) * cp
     }
@@ -166,19 +218,55 @@ class FpvPhysicsEngine {
         val maxV = mode.maxSpeedKmh / 3.6f * kind.speedMul
         val roll = deadzone(sRoll / 60f, 0.04f) * 60f
         val speedFactor = 0.35f + 0.65f * min(speed / maxV, 1f)
-        yaw += Math.toRadians((roll * mode.yawGain * speedFactor).toDouble()).toFloat() * dt
-        camPitch = Math.toRadians((deadzone(sPitch / 60f, 0.03f) * 60f * 0.9f).toDouble()).toFloat()
-        camRoll = Math.toRadians((roll * 0.5f).toDouble()).toFloat()
-
-        // Desired velocity: forward thrust + strafe + climb. First-order lag gives inertia and drag.
-        val f = FloatArray(3); forward(f)
-        val rx = cos(yaw); val rz = sin(yaw)
+        val turn = Math.toRadians((roll * mode.yawGain * speedFactor).toDouble()).toFloat() * dt
+        val station = upAt
+        val dvx: Float; val dvy: Float; val dvz: Float
+        val f = FloatArray(3)
         val thrust = sThr * maxV
-        val dvx = f[0] * thrust + rx * sJx * mode.strafe * kind.speedMul
-        val dvy = f[1] * thrust + sJy * mode.climb * kind.speedMul
-        val dvz = f[2] * thrust + rz * sJx * mode.strafe * kind.speedMul
+        if (station == null) {
+            yaw += turn
+            camPitch = Math.toRadians((deadzone(sPitch / 60f, 0.03f) * 60f * 0.9f).toDouble()).toFloat()
+            camRoll = Math.toRadians((roll * 0.5f).toDouble()).toFloat()
+
+            // Desired velocity: forward thrust + strafe + climb. First-order lag gives inertia and drag.
+            forward(f)
+            val rx = cos(yaw); val rz = sin(yaw)
+            dvx = f[0] * thrust + rx * sJx * mode.strafe * kind.speedMul
+            dvy = f[1] * thrust + sJy * mode.climb * kind.speedMul
+            dvz = f[2] * thrust + rz * sJx * mode.strafe * kind.speedMul
+        } else {
+            // Station mode: up follows the station, so you can dive almost straight down (into the tunnel shaft).
+            station(x, y, z, up); levelHead()
+            val r = tmp3; right(r)
+            val c = cos(turn); val s = sin(turn)
+            for (i in 0..2) head[i] = head[i] * c + r[i] * s
+            levelHead(); right(r)
+            camPitch = Math.toRadians((deadzone(sPitch / 60f, 0.03f) * 60f * 1.5f).toDouble()).toFloat()
+            camRoll = Math.toRadians((roll * 0.5f).toDouble()).toFloat()
+            forward(f)
+            yaw = atan2(head[0], -head[2])      // rough world heading for the co-op friend and the flight log
+            val st = sJx * mode.strafe * kind.speedMul; val cl = sJy * mode.climb * kind.speedMul
+            dvx = f[0] * thrust + r[0] * st + up[0] * cl
+            dvy = f[1] * thrust + r[1] * st + up[1] * cl
+            dvz = f[2] * thrust + r[2] * st + up[2] * cl
+        }
         val k = 1f - exp(-dt * mode.response * kind.agility)
-        vx += (dvx - vx) * k; vy += (dvy - vy) * k; vz += (dvz - vz) * k
+        val rr = sqrt(x * x + y * y + z * z)
+        val w = if (orbitGM > 0f) ((rr - orbitR0) / (orbitR1 - orbitR0)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) } else 0f
+        orbitBlend = w
+        val kk = k * (1f - w)
+        vx += (dvx - vx) * kk; vy += (dvy - vy) * kk; vz += (dvz - vz) * kk
+        if (w > 0f) {
+            // Space: thrust is an acceleration (no drag to cap your speed), gravity pulls toward the centre.
+            val aMax = 3f * kind.speedMul; val aRcs = 1f * kind.speedMul      // gentle: a 2 s burn changes speed by 6 m/s (drone)
+            val g = orbitGM / (rr * rr)
+            val r = FloatArray(3); if (station != null) right(r) else { r[0] = cos(yaw); r[2] = sin(yaw) }
+            val ux = if (station != null) up[0] else 0f; val uy = if (station != null) up[1] else 1f; val uz = if (station != null) up[2] else 0f
+            vx += w * dt * (f[0] * sThr * aMax + r[0] * sJx * aRcs + ux * sJy * aRcs - g * x / rr)
+            vy += w * dt * (f[1] * sThr * aMax + r[1] * sJx * aRcs + uy * sJy * aRcs - g * y / rr)
+            vz += w * dt * (f[2] * sThr * aMax + r[2] * sJx * aRcs + uz * sJy * aRcs - g * z / rr)
+        }
+        if (orbitGM > 0f) orbitPoints(rr)
 
         // Move in small sub-steps so fast flight cannot tunnel through thin walls.
         val dist = speed * dt
@@ -194,12 +282,40 @@ class FpvPhysicsEngine {
     }
 
     /** Autopilot: put the drone on its path (no collisions, no gate scoring); controls start fresh after. */
-    fun follow(px: Float, py: Float, pz: Float, pYaw: Float, pitch: Float, roll: Float, pvx: Float, pvy: Float, pvz: Float) {
-        x = px; y = py; z = pz; yaw = pYaw; camPitch = pitch; camRoll = roll
-        vx = pvx; vy = pvy; vz = pvz
+    fun follow(px: Float, py: Float, pz: Float, tx: Float, ty: Float, tz: Float, roll: Float, speed: Float) {
+        x = px; y = py; z = pz; camRoll = roll
+        val station = upAt
+        if (station == null) {
+            yaw += wrapPi(atan2(tx, -tz) - yaw)
+            camPitch = asin(ty.coerceIn(-1f, 1f)).coerceIn(-1.3f, 1.3f)
+        } else {
+            station(x, y, z, up)
+            val d = tx * up[0] + ty * up[1] + tz * up[2]
+            camPitch = asin(d.coerceIn(-1f, 1f)).coerceIn(-1.55f, 1.55f)
+            val hx = tx - d * up[0]; val hy = ty - d * up[1]; val hz = tz - d * up[2]
+            val l = sqrt(hx * hx + hy * hy + hz * hz)
+            if (l > 0.05f) { head[0] = hx / l; head[1] = hy / l; head[2] = hz / l }   // straight down the shaft: keep the old heading
+            levelHead()
+            yaw = atan2(head[0], -head[2])
+        }
+        vx = tx * speed; vy = ty * speed; vz = tz * speed
         sThr = 0f; sPitch = 0f; sRoll = 0f; sJx = 0f; sJy = 0f
         nearestObstacle = 99f
     }
+
+    /** Periapsis and apoapsis heights from position and velocity (two-body orbit around the centre). */
+    private fun orbitPoints(rr: Float) {
+        val v2 = vx * vx + vy * vy + vz * vz
+        val energy = v2 / 2f - orbitGM / rr
+        val hx = y * vz - z * vy; val hy = z * vx - x * vz; val hz = x * vy - y * vx
+        val h2 = hx * hx + hy * hy + hz * hz
+        val e = sqrt(max(0f, 1f + 2f * energy * h2 / (orbitGM * orbitGM)))
+        if (energy >= 0f) { periapsis = h2 / (orbitGM * (1f + e)) - orbitSurface; apoapsis = -1f; return }
+        val a = -orbitGM / (2f * energy)
+        periapsis = a * (1f - e) - orbitSurface; apoapsis = a * (1f + e) - orbitSurface
+    }
+
+    private fun wrapPi(a: Float): Float { var v = a; while (v > 3.1415927f) v -= 6.2831855f; while (v < -3.1415927f) v += 6.2831855f; return v }
 
     private fun clip(events: FlightEvents) {
         if (simTime - lastClipTime > 0.35f) {
@@ -253,9 +369,9 @@ class FpvPhysicsEngine {
     private fun collideShell(s: StationShell, events: FlightEvents) {
         val dx = x - s.cx; val dy = y - s.cy; val dz = z - s.cz
         val d = sqrt(dx * dx + dy * dy + dz * dz)
-        if (d > s.map.max + radius || d < 1f || s.hole.contains(x, y, z)) return
+        if (d > s.max + radius || d < 1f || s.hole.contains(x, y, z)) return
         val ux = dx / d; val uy = dy / d; val uz = dz / d
-        val rs = s.map.radius(ux, uy, uz)
+        val rs = s.radius(ux, uy, uz)
         val pen = rs + radius - d
         if (pen <= 0f || pen > s.skin) return
         val n = s.normal(ux, uy, uz, rs)
@@ -274,8 +390,8 @@ class FpvPhysicsEngine {
         shell?.let { s ->
             val dx = x - s.cx; val dy = y - s.cy; val dz = z - s.cz
             val d = sqrt(dx * dx + dy * dy + dz * dz)
-            if (d > 1f && d < s.map.max + 99f && !s.hole.contains(x, y, z)) {
-                val gap = d - s.map.radius(dx / d, dy / d, dz / d) - radius
+            if (d > 1f && d < s.max + 99f && !s.hole.contains(x, y, z)) {
+                val gap = d - s.radius(dx / d, dy / d, dz / d) - radius
                 if (gap > -s.skin) best = min(best, max(gap, 0f))
             }
         }

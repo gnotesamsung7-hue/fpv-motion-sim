@@ -75,43 +75,65 @@ Tap the level name at the top of the flight screen. A list opens.
 
 ## Fly the Death Star
 
-You start in space, facing a tunnel in the Death Star's middle groove (the trench).
+On the Death Star, "down" is the station. Wherever you fly, the station is below you, like the ground.
 
-1. Fly through the tunnel mouth. The **Tunnel entrance** gate counts.
-2. Inside are 3 walls, each with one small window. The window is in a different corner each time. Fly through all 3.
-3. The tunnel ends in a big hall with a glowing core. Fly round the core and through the red **Reactor core** gate behind it.
-4. Turn round and fly back out the way you came.
-
-Outside, 4 blue gates float around the station: **Orbit North**, **Orbit West**, **Orbit South** and **North Pole**.
-
-The ships fly loops around the station:
-- the Millennium Falcon (34.75 m long), with an X-wing (13.4 m) beside it and 3 TIE fighters (7.24 m) behind,
-- the flying DeLorean (4.3 m), on its own lower loop the other way.
-
-The Falcon group flies at about 80 km/h. The DeLorean flies at about 60 km/h.
-To keep up with them, use **Sport**. The **CAR** number shows how far you are from the nearest ship.
-
-There is no ground here. You float until you push the trigger. The station surface is solid.
-You can fly down into the trench and into the big dish.
+You start 60 m above the trench, flying along it toward the tunnel.
 
 ### Fly the trench
 
-The trench is the deep groove around the Death Star's middle. It goes all the way round.
+The trench is the deep canyon around the Death Star's middle. It is 40 m wide and about 45 m deep. It goes all the way round.
 
-1. Drop into the trench. The trench floor is on the side facing the station's middle.
-2. Turn gently to follow it round. A full lap at 70 km/h takes about 2½ minutes.
-3. The tunnel mouth is in the trench floor, on the side where you started.
+1. Drop down into the trench. The floor is below you and the block walls are on both sides.
+2. Follow it round. A full lap at 70 km/h takes about 2½ minutes.
+3. An X-wing flies along the trench with 2 TIE fighters behind it. Chase them.
+4. The tunnel mouth is a glowing square in the trench floor, ahead of where you start.
+
+### Fly into the tunnel
+
+1. Fly over the glowing square in the trench floor.
+2. Tilt fully forward. The drone points straight down the shaft.
+3. Fly down through the **Tunnel entrance** gate.
+4. Inside are 3 walls, each with one small window. The window is in a different place each time. Slide sideways to line up, then go through.
+5. At the bottom is a big hall with a glowing core. Fly round the core and through the red **Reactor core** gate.
+6. Tilt fully back and fly up the shaft to get out.
 
 ### Let the drone fly in (ENGAGE)
 
 When you get within about 80 m of the tunnel mouth, an **ENGAGE** button appears at the bottom of the screen.
 
-1. Tap **ENGAGE**. The drone flies itself into the tunnel.
+1. Tap **ENGAGE**. The drone flies itself down the shaft.
 2. It goes through all 3 windows, round the core and through the **Reactor core** gate.
 3. It stops just past the gate. You have control again.
 
 Tap **TAKE CONTROL** at any time to fly yourself. The drone keeps its speed and direction.
 Gates the drone passes on its own don't count. Fly it yourself to score them.
+The Millennium Falcon and the X-wing are too big for the 8 m windows, so ENGAGE doesn't appear for them.
+
+### Fly in orbit
+
+Climb more than about 100 m above the station and you are in space. Space works like real space:
+
+- The Death Star's gravity pulls you down toward it.
+- Nothing slows you down. Let go of the trigger and you keep going.
+- The trigger pushes you faster in the direction you face. To slow down, turn round and push.
+- Go fast enough sideways and you fall *around* the station instead of into it. That is an orbit.
+- At the ships' height, about 110 m up, an orbit is about 80 km/h. One lap takes about 3 minutes.
+
+Two numbers show your orbit at the top left:
+- **Pe** is the lowest point of your orbit, in metres above the station.
+- **Ap** is the highest point.
+
+When both are the same, your orbit is a perfect circle. If **Pe** says "below the surface", you will come back down.
+If it says **ESCAPING**, you are going too fast and flying away. Turn round and push, or tap **Reset Position**.
+
+Near the station (below about 60 m up), the drone flies normally again.
+
+### Ships and gates
+
+Outside, the Millennium Falcon flies with a TIE fighter on its tail. The flying DeLorean does its own lower loop the other way.
+The **CAR** number shows how far you are from the nearest ship.
+
+4 blue gates float around the station: **Orbit North**, **Orbit West**, **Orbit South** and **North Pole**.
 
 ## Set up the race (Car Chase)
 
@@ -138,6 +160,11 @@ Tap the **Drone** button at the top. Each tap picks the next drone:
 - **Neo**: small and quick to react. Slower top speed. It fits through tighter openings.
 - **Avata**: the middle choice. Each level starts with it, except the Neo gap run.
 - **Avata 360**: a little faster, a little heavier, a little bigger.
+- **Millennium Falcon**, **X-wing**, **TIE fighter** and **DeLorean**: the four ships, at their real size.
+  - The Falcon is 34.75 m long, the X-wing 13.4 m, the TIE fighter 7.24 m and the DeLorean 4.3 m.
+  - They are much faster than the drones. In **Sport**, the X-wing and TIE reach 350 km/h, the Falcon 300 km/h. The DeLorean reaches 141 km/h (88 mph).
+  - They are big, so they don't fit through small openings. The Falcon turns slowly.
+  - In **Behind** view the camera pulls back to fit the whole ship.
 
 The app remembers your drone for each level.
 
@@ -288,6 +315,8 @@ Tap **Share link** to send it in a message.
 - On the Death Star, fly the trench just above the floor. Then pull up and join the Falcon's loop.
 - Slow down before each tunnel window. Line up first, then push through.
 - Watch an **ENGAGE** run once to learn the line through the windows. Then fly it yourself.
+- Try the trench run in the **TIE fighter**. It just fits through the tunnel windows.
+- To get into orbit, climb above the trench, face along it and hold the trigger until **Pe** and **Ap** are both above 0.
 
 ## If something goes wrong
 
@@ -309,6 +338,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.4.0 – 24 December 2026
+Gabriel FPV Sim 2.5.0 – 24 December 2026
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

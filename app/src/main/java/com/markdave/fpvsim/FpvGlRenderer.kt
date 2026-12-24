@@ -274,7 +274,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         // The GL context is new: any old buffers are gone, so rebuild everything.
         builtScenario = null; solidMesh = null; glowMesh = null; skyMesh = null; dynMeshes.clear(); dynLines.clear()
         peerMesh = GpuMesh(LowPolyMeshBuilder().apply { droneModel(0xFF8A20) }.toArray())
-        droneGpu.clear()
+        droneGpu.clear(); shipGpu.clear()
         titleCone = GpuMesh(buildTitleCone())
         titleRings = GpuMesh(LowPolyMeshBuilder().apply {
             flatRing(0.395f, 0.42f, 0xFFFFFF, -1.7f); flatRing(1.12f, 1.15f, 0x8C8C8C, -1.7f); flatRing(1.87f, 1.9f, 0x4D4D4D, -1.7f)
@@ -312,6 +312,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         builtScenario = s; builtTier = t
         sceneTime = 0f
         flightLog.clear(); flightSeconds = 0f
+        physics.ceiling = data.ceiling; physics.shell = data.shell; physics.upAt = data.upAt; setOrbit(data)
+        auto = null
         physics.reset(data.spawn[0], data.spawn[1], data.spawn[2], data.spawn[3])
         Telemetry.streak = 0
         listener.onSceneReady(s)
@@ -408,7 +410,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val phone = RemoteInput.active
         val usb = !phone && ControllerState.usbActive
         val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
-        physics.ceiling = sc.ceiling; physics.shell = sc.shell
+        physics.ceiling = sc.ceiling; physics.shell = sc.shell; physics.upAt = sc.upAt; setOrbit(sc)
         if (!autoStep(sc, dt)) physics.step(
             dt, thr,
             if (phone) RemoteInput.pitchDeg else if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
@@ -432,6 +434,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             best = min(best, sqrt(dx * dx + dy * dy + dz * dz))
         }
         Telemetry.targetM = best
+        Telemetry.orbitText = when {
+            sc.orbitGM <= 0f || physics.orbitBlend < 0.05f -> ""
+            physics.apoapsis < 0f -> "ORBIT: ESCAPING · %.0f km/h".format(physics.speed * 3.6f)
+            physics.periapsis < 0f -> "ORBIT: Pe below the surface · Ap %.0f m · %.0f km/h".format(physics.apoapsis, physics.speed * 3.6f)
+            else -> "ORBIT: Pe %.0f m · Ap %.0f m · %.0f km/h".format(physics.periapsis, physics.apoapsis, physics.speed * 3.6f)
+        }
 
         link?.publishLocal(physics.x, physics.y, physics.z, physics.yaw, sceneTime, sc.scenario.ordinal, requestedTier.ordinal)
 
@@ -462,6 +470,10 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     private val fwd = FloatArray(3)
 
+    private fun setOrbit(sc: SceneData) {
+        physics.orbitGM = sc.orbitGM; physics.orbitR0 = 560f; physics.orbitR1 = 600f; physics.orbitSurface = 500f
+    }
+
     // ---------------------------------------------------------------- ENGAGE autopilot (Death Star tunnel)
     @Volatile var engageRequested = false     // ENGAGE / TAKE CONTROL tapped
     @Volatile var engageState = 0             // 0 nothing, 1 near the tunnel (ENGAGE shown), 2 flying itself
@@ -477,7 +489,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         if (e == null || reframe) { auto = null; engageState = 0; engageRequested = false; return false }
         if (auto == null) {
             val dx = physics.x - e.x; val dy = physics.y - e.y; val dz = physics.z - e.z
-            val near = physics.x > e.outsideX && dx * dx + dy * dy + dz * dz < e.radius * e.radius
+            val near = physics.x > e.outsideX && dx * dx + dy * dy + dz * dz < e.radius * e.radius &&
+                physics.radius <= 3.5f      // the Falcon and the X-wing are too big for the 8 m windows
             engageState = if (near) 1 else 0
             if (!engageRequested) return false
             engageRequested = false
@@ -509,8 +522,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val roll = physics.camRoll + ((turn * 0.35f).coerceIn(-0.6f, 0.6f) - physics.camRoll) * min(1f, dt * 4f)
         val done = autoDist >= ap.length
         val v = if (done) 0f else autoSpeed
-        physics.follow(autoOut[0], autoOut[1], autoOut[2], yaw, AutoPilot.pitchOf(autoOut[4]), if (done) 0f else roll,
-            autoOut[3] * v, autoOut[4] * v, autoOut[5] * v)
+        physics.follow(autoOut[0], autoOut[1], autoOut[2], autoOut[3], autoOut[4], autoOut[5],
+            if (done || sc.upAt != null) 0f else roll, v)
         if (done) { auto = null; engageState = 0; sc.gaps.forEach { it.inside = false } }
         return true
     }
@@ -536,13 +549,44 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         // Camera: FPV from the drone, or a smooth chase camera behind and above it (3rd person).
         var ex = poseX; var ey = poseY; var ez = poseZ
         val third = thirdPerson
-        if (third) {
+        val k = if (drone.isShip) drone.size * 1.43f else 1f      // the chase camera backs off for a big ship
+        val rv = floatArrayOf(rx, 0f, rz)                           // camera right (VR eyes)
+        if (sc.upAt != null && !reframe) {
+            // Station mode (Death Star): the horizon follows the station, so the trench floor stays below you.
+            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            val ly = if (look) lookYaw else 0f
+            val cy = cos(ly); val sy = sin(ly)
+            val h = FloatArray(3) { H[it] * cy + R[it] * sy }
+            val r = FloatArray(3) { R[it] * cy - H[it] * sy }
+            val cp2 = cos(camPitch); val sp2 = sin(camPitch)
+            for (i in 0..2) f[i] = h[i] * cp2 + U[i] * sp2
+            ux = (U[0] * cp2 - h[0] * sp2) * cr + r[0] * sr
+            uy = (U[1] * cp2 - h[1] * sp2) * cr + r[1] * sr
+            uz = (U[2] * cp2 - h[2] * sp2) * cr + r[2] * sr
+            rv[0] = r[0]; rv[1] = r[1]; rv[2] = r[2]
+            if (third) {
+                val lift = if (look) lookPitch.coerceIn(-0.6f, 1.2f) else 0f
+                val back = 1.05f * k * cos(lift); val upOff = (0.38f + 1.05f * sin(lift)) * k
+                val wx = poseX - h[0] * back + U[0] * upOff; val wy = poseY - h[1] * back + U[1] * upOff; val wz = poseZ - h[2] * back + U[2] * upOff
+                if (!camInit) { camPos[0] = wx; camPos[1] = wy; camPos[2] = wz; camInit = true }
+                val kk = if (dt <= 0f) 1f else 1f - exp(-dt * 7f)
+                camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
+                ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
+                val df = FloatArray(3); physics.forward(df)
+                val ahead = (if (look) 0.3f else 1.6f) * k
+                val tx = poseX + df[0] * ahead + U[0] * 0.05f * k - ex; val ty = poseY + df[1] * ahead + U[1] * 0.05f * k - ey
+                val tz = poseZ + df[2] * ahead + U[2] * 0.05f * k - ez
+                val l = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-4f)
+                f[0] = tx / l; f[1] = ty / l; f[2] = tz / l
+                ux = U[0]; uy = U[1]; uz = U[2]
+            } else camInit = false
+        } else if (third) {
             // In 360 mode, dragging swings the chase camera around the drone.
             val orbit = poseYaw + (if (look) lookYaw else 0f)
             val lift = if (look) lookPitch.coerceIn(-0.6f, 1.2f) else 0f
             val fhx = sin(orbit); val fhz = -cos(orbit)
-            val back = 1.05f * cos(lift)
-            val wx = poseX - fhx * back; val wy = poseY + 0.38f + 1.05f * sin(lift); val wz = poseZ - fhz * back
+            val back = 1.05f * k * cos(lift)
+            val wx = poseX - fhx * back; val wy = poseY + (0.38f + 1.05f * sin(lift)) * k; val wz = poseZ - fhz * back
             if (!camInit) { camPos[0] = wx; camPos[1] = wy; camPos[2] = wz; camInit = true }
             val kk = if (dt <= 0f) 1f else 1f - exp(-dt * 7f)
             camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
@@ -551,8 +595,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             val df = FloatArray(3)
             val dcp = cos(posePitch)
             df[0] = sin(poseYaw) * dcp; df[1] = sin(posePitch); df[2] = -cos(poseYaw) * dcp
-            val ahead = if (look) 0.3f else 1.6f      // orbiting: keep the drone in the middle
-            val tx = poseX + df[0] * ahead - ex; val ty = poseY + df[1] * ahead + 0.05f - ey; val tz = poseZ + df[2] * ahead - ez
+            val ahead = (if (look) 0.3f else 1.6f) * k      // orbiting: keep the drone in the middle
+            val tx = poseX + df[0] * ahead - ex; val ty = poseY + df[1] * ahead + 0.05f * k - ey; val tz = poseZ + df[2] * ahead - ez
             val l = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-4f)
             f[0] = tx / l; f[1] = ty / l; f[2] = tz / l
             ux = 0f; uy = 1f; uz = 0f
@@ -570,7 +614,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             for (eye in 0..1) {
                 val off = if (eye == 0) -0.032f else 0.032f
                 GLES30.glViewport(eye * half, 0, half, viewH)
-                renderView(sc, half, viewH, 90f, ex + rx * off, ey, ez + rz * off, f, ux, uy, uz, third)
+                renderView(sc, half, viewH, 90f, ex + rv[0] * off, ey + rv[1] * off, ez + rv[2] * off, f, ux, uy, uz, third)
             }
         } else {
             // Motion blur (Settings): draw off-screen, then smear along the motion. Not in goggles: blur in VR is uncomfortable.
@@ -633,8 +677,32 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private val droneBase = FloatArray(16)
 
     /** Your own drone in 3rd-person view: solid scan, faint neon outline, ring on the ground below. */
+    private val shipGpu = HashMap<String, GpuMesh>()
+    private val basis = FloatArray(16); private val baseTmp = FloatArray(16)
+
+    /** Heading: world yaw, or in station mode the station frame (right, up, back). */
+    private fun headingInto(m: FloatArray, sc: SceneData) {
+        if (sc.upAt != null && !reframe) {
+            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            Matrix.setIdentityM(basis, 0)
+            for (i in 0..2) { basis[i] = R[i]; basis[4 + i] = U[i]; basis[8 + i] = -H[i] }
+            Matrix.multiplyMM(baseTmp, 0, m, 0, basis, 0); System.arraycopy(baseTmp, 0, m, 0, 16)
+        } else Matrix.rotateM(m, 0, -Math.toDegrees(poseYaw.toDouble()).toFloat(), 0f, 1f, 0f)
+    }
+
     private fun drawDrone(sc: SceneData) {
         val kind = drone
+        if (kind.isShip) {      // a real-size ship from the Death Star files: nose follows climb and dive, banks in turns
+            val m = shipGpu[kind.key] ?: CityModels.ships[kind.key]?.let { GpuMesh(it.mesh) }?.also { shipGpu[kind.key] = it } ?: return
+            Matrix.setIdentityM(droneBase, 0)
+            Matrix.translateM(droneBase, 0, poseX, poseY, poseZ)
+            headingInto(droneBase, sc)
+            Matrix.rotateM(droneBase, 0, Math.toDegrees(posePitch.toDouble()).toFloat() * 0.8f, 1f, 0f, 0f)
+            Matrix.rotateM(droneBase, 0, -Math.toDegrees(poseRoll.toDouble()).toFloat() * 1.4f, 0f, 0f, 1f)
+            System.arraycopy(droneBase, 0, model, 0, 16)
+            drawWithModel(m)
+            return
+        }
         val g = gpuFor(kind.key) ?: return
         val s = kind.noseSign
         val maxV = physics.mode.maxSpeedKmh / 3.6f * kind.speedMul
@@ -642,7 +710,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val roll = Math.toDegrees(poseRoll.toDouble()).toFloat() * 1.4f
         Matrix.setIdentityM(droneBase, 0)
         Matrix.translateM(droneBase, 0, poseX, poseY, poseZ)
-        Matrix.rotateM(droneBase, 0, -Math.toDegrees(poseYaw.toDouble()).toFloat() + (if (s < 0) 180f else 0f), 0f, 1f, 0f)
+        headingInto(droneBase, sc)
+        if (s < 0) Matrix.rotateM(droneBase, 0, 180f, 0f, 1f, 0f)
         Matrix.rotateM(droneBase, 0, -s * down, 1f, 0f, 0f)
         Matrix.rotateM(droneBase, 0, -s * roll, 0f, 0f, 1f)
         val size = kind.size

@@ -68,6 +68,8 @@ class SceneData(
     var far = 700f                      // camera far plane (m)
     var shell: StationShell? = null     // round station surface collider (Death Star)
     var engage: EngageSpot? = null      // where the ENGAGE autopilot can take over (Death Star tunnel)
+    var upAt: ((Float, Float, Float, FloatArray) -> Unit)? = null   // station "down": up direction at a point (Death Star)
+    var orbitGM = 0f                    // orbital physics in space around (0, 0, 0): gravity GM / r^2 (Death Star)
 }
 
 /**
@@ -405,7 +407,7 @@ object Scenarios {
     private const val DS_TW = 15f       // tunnel half width (z)
     private const val DS_TH = 12f       // tunnel half height (y)
     private const val DS_HALL = 80f     // reactor hall half size (inside)
-    private const val DS_MOUTH = 512f   // outer face of the entrance collar
+    private const val DS_MOUTH = 456f   // top of the tunnel: the trench floor (r 455), where the mouth opens
 
     private fun deathStar(): SceneData {
         val k = Kit(); val m = k.m
@@ -419,20 +421,31 @@ object Scenarios {
         squareGate(k, 0f, 0f, 560f, 0, 30f, "Orbit South")
         squareGate(k, 0f, 560f, 0f, 0, 30f, "North Pole")
         val ships = shipLoops(k)
-        // Start 130 m east of the tunnel mouth, facing west toward it. Near the mouth, ENGAGE flies you in.
-        val sc = k.finish(Scenario.DEATH_STAR, floatArrayOf(640f, 0f, 0f, -PIf / 2), SPACE, drone = "avata", targets = ships)
+        // Start 60 m above the trench, 145 m before the tunnel, flying along the trench toward it (station "down": the floor is below).
+        val a0 = -0.26f
+        val sc = k.finish(Scenario.DEATH_STAR, floatArrayOf(560f * cos(a0), 0f, 560f * sin(a0), atan2(-sin(a0), -cos(a0))), SPACE,
+            drone = "avata", targets = ships)
         sc.ceiling = 3000f; sc.far = 3200f
+        // Orbital physics: gravity set so a circular orbit 610 m from the centre is 22 m/s, the ships' speed
+        // (their loops are real orbits); 1.2 m/s^2 at the surface. Blends in from 560 to 600 m from the centre.
+        sc.orbitGM = 22f * 22f * 610f
         CityModels.deathStarR?.let {
-            sc.shell = StationShell(0f, 0f, 0f, it, Aabb(DS_HALL, -DS_TH, -DS_TW, DS_MOUTH + 2f, DS_TH, DS_TW))
+            sc.shell = StationShell(0f, 0f, 0f, it, Aabb(DS_HALL, -DS_TH, -DS_TW, 470f, DS_TH, DS_TW), band = CityModels.deathStarBand)
         }
-        // Autopilot route: hop over the mouth, dive in, through the three baffle windows, round the core,
-        // through the Reactor core gate, stop just past it facing west
-        sc.engage = EngageSpot(495f, -2f, 0f, 80f, 470f, floatArrayOf(530f, -2f, 0f), listOf(
-            floatArrayOf(505f, -3f, 0f), floatArrayOf(478f, -3f, -2f), floatArrayOf(440f, -4f, -7f), floatArrayOf(400f, -4f, -8f),
+        // "Down" is the station: up points away from its centre; in the tunnel and the hall, up is along the tunnel (+X)
+        sc.upAt = { x, y, z, out ->
+            if ((abs(x) <= DS_HALL + 4f && abs(y) <= DS_HALL + 4f && abs(z) <= DS_HALL + 4f) ||
+                (x in DS_HALL..470f && abs(y) < DS_TH + 2f && abs(z) < DS_TW + 2f)) { out[0] = 1f; out[1] = 0f; out[2] = 0f }
+            else { val l = sqrt(x * x + y * y + z * z).coerceAtLeast(1f); out[0] = x / l; out[1] = y / l; out[2] = z / l }
+        }
+        // Autopilot route: over the mouth in the trench, down the shaft, through the three baffle windows, round the core,
+        // through the Reactor core gate, stop just past it
+        sc.engage = EngageSpot(470f, 0f, 0f, 80f, 460f, floatArrayOf(535f, 0f, 0f), listOf(
+            floatArrayOf(480f, -1f, 0f), floatArrayOf(452f, -2f, -2f), floatArrayOf(425f, -4f, -7f), floatArrayOf(400f, -4f, -8f),
             floatArrayOf(350f, 0f, 0f), floatArrayOf(300f, 4f, 7f), floatArrayOf(250f, 0f, 3f), floatArrayOf(200f, -5f, 0f),
             floatArrayOf(140f, -1f, 0f), floatArrayOf(84f, 0f, 0f), floatArrayOf(50f, 0f, 30f), floatArrayOf(10f, 0f, 42f),
             floatArrayOf(-28f, 0f, 22f), floatArrayOf(-42f, 0f, 4f), floatArrayOf(-50f, 0f, 0f), floatArrayOf(-64f, 0f, 0f),
-        ), 480f, 16f, 9f) { px, py, pz -> !(sqrt(px * px + py * py + pz * pz) < 497f && abs(py + 2f) < 7.5f) }   // in the trench: already lined up
+        ), 465f, 16f, 9f) { px, py, pz -> !(sqrt(px * px + py * py + pz * pz) < 497f && abs(py) < 18f) }   // in the trench: already lined up
         return sc
     }
 
@@ -486,20 +499,17 @@ object Scenarios {
         val m = k.m
         val wall = 0x4E545C; val floor = 0x3A3F46; val roof = 0x444950; val lite = 0x9FE8FF
         val x0 = DS_HALL + 4f; val x1 = DS_MOUTH
-        // Entrance collar (hides the cut edge of the station) and the tunnel shell
-        val c0 = 476f
-        k.solidMM(c0, DS_TH, -DS_TW - 8f, x1, DS_TH + 8f, DS_TW + 8f, 0x5A6068)
-        k.solidMM(c0, -DS_TH - 8f, -DS_TW - 8f, x1, -DS_TH, DS_TW + 8f, 0x5A6068)
-        for (zs in floatArrayOf(-1f, 1f)) for ((ya, yb) in listOf(-DS_TH to -9f, 9f to DS_TH)) {   // side posts stop at the trench walls:
-            k.solidMM(c0, ya, zs * DS_TW, x1, yb, zs * (DS_TW + 8f), 0x5A6068)                     // the trench stays open all the way round
+        // The mouth: a hole in the trench floor (r 455) with a glowing frame round it, then the tunnel shell down to the hall
+        val c0 = DS_MOUTH
+        for (s in floatArrayOf(-1f, 1f)) {
+            m.boxMinMax(455f, s * (DS_TH + 0.3f) - 0.5f, -DS_TW - 1f, 455.12f, s * (DS_TH + 0.3f) + 0.5f, DS_TW + 1f, lite, 1f)
+            m.boxMinMax(455f, -DS_TH - 1f, s * (DS_TW + 0.3f) - 0.5f, 455.12f, DS_TH + 1f, s * (DS_TW + 0.3f) + 0.5f, lite, 1f)
         }
-        m.boxMinMax(x1 - 0.1f, DS_TH, -DS_TW - 0.6f, x1 + 0.05f, DS_TH + 0.6f, DS_TW + 0.6f, lite, 1f)
-        m.boxMinMax(x1 - 0.1f, -DS_TH - 0.6f, -DS_TW - 0.6f, x1 + 0.05f, -DS_TH, DS_TW + 0.6f, lite, 1f)
         k.solidMM(x0, -DS_TH - 3f, -DS_TW - 3f, c0, -DS_TH, DS_TW + 3f, floor)
         k.solidMM(x0, DS_TH, -DS_TW - 3f, c0, DS_TH + 3f, DS_TW + 3f, roof)
         k.solidMM(x0, -DS_TH, -DS_TW - 3f, c0, DS_TH, -DS_TW, wall)
         k.solidMM(x0, -DS_TH, DS_TW, c0, DS_TH, DS_TW + 3f, wall)
-        k.gap(468f, -DS_TH, -DS_TW, 476f, DS_TH, DS_TW, "Tunnel entrance", 0)   // in the mouth itself (trench floor level)
+        k.gap(447f, -DS_TH, -DS_TW, 455f, DS_TH, DS_TW, "Tunnel entrance", 0)   // just inside the mouth, under the trench floor
         // Light ribs every 25 m and a dashed amber centre line
         var x = x0 + 10f
         while (x < x1 - 4f) {
@@ -554,22 +564,23 @@ object Scenarios {
     }
 
     /**
-     * Ships on loops round the station at real size: the Falcon leads with the X-wing on its wing and three
-     * TIE fighters behind, anticlockwise from above at 22 m/s (80 km/h); the DeLorean flies its own lower loop
-     * the other way at 17 m/s (61 km/h). Returns the ships as chase targets.
+     * Ships on loops round the station at real size, the station below them: in the trench the X-wing with two
+     * TIE fighters behind; outside the Falcon with a TIE on its tail; all anticlockwise from above at 22 m/s (80 km/h).
+     * The DeLorean flies its own lower loop the other way at 17 m/s (61 km/h). Returns the ships as chase targets.
      */
     private fun shipLoops(k: Kit): List<DynamicObject> {
         val ships = CityModels.ships
         class Slot(val name: String, val behind: Float, val out: Float, val up: Float, val weave: Float)
-        val train = listOf(
-            Slot("falcon", 0f, 0f, 0f, 0f), Slot("xwing", 12f, 30f, 6f, 3f),
-            Slot("tie", 70f, -14f, 8f, 9f), Slot("tie", 85f, 16f, -6f, 9f), Slot("tie", 100f, 0f, 14f, 9f),
-        )
-        fun loop(s: Slot, cy: Float, r: Float, v: Float, dir: Float, start: Float, bank: Float) {
+        // Trench run: the X-wing chased by two TIE fighters along the middle of the trench (floor 455, rims ~497)
+        val trench = listOf(Slot("xwing", 0f, 0f, 0f, 2f), Slot("tie", 30f, 0f, -7f, 3f), Slot("tie", 45f, 0f, 7f, 3f))
+        // Outside: the Falcon with a TIE on its tail
+        val outside = listOf(Slot("falcon", 0f, 0f, 0f, 0f), Slot("tie", 70f, 0f, 8f, 9f))
+        fun loop(s: Slot, cy: Float, r: Float, v: Float, dir: Float, start: Float) {
             val c = ships[s.name] ?: return
             var lo = floatArrayOf(1e9f, 1e9f, 1e9f); var hi = floatArrayOf(-1e9f, -1e9f, -1e9f)
             for (i in c.mesh.indices step 10) for (a in 0..2) { lo[a] = min(lo[a], c.mesh[i + a]); hi[a] = max(hi[a], c.mesh[i + a]) }
-            val half = 0.5f * max(hi[0] - lo[0], hi[2] - lo[2]); val halfY = 0.5f * (hi[1] - lo[1]) + 0.25f * (hi[0] - lo[0])
+            // ships fly with the station below them (rolled 90°), so the box is as tall as the ship is wide
+            val half = 0.5f * max(hi[0] - lo[0], hi[2] - lo[2]); val halfY = 0.5f * max(hi[0] - lo[0], hi[1] - lo[1]) + 0.5f
             val rr = r + s.out
             var th = start - dir * s.behind / rr
             var lastT = -1f
@@ -582,13 +593,16 @@ object Scenarios {
                 pose.y = cy + s.up + wv
                 val fx = -sin(th) * dir; val fz = cos(th) * dir
                 pose.yaw = Math.toDegrees(atan2(-fx, -fz).toDouble()).toFloat()
-                pose.roll = -dir * (bank + 0.6f * s.weave * cos(t * 0.9f + s.behind))
+                // the station is "down": roll so the ship's top points straight away from the centre, wherever it is
+                val up = Math.toDegrees(kotlin.math.acos((pose.y / sqrt(pose.x * pose.x + pose.y * pose.y + pose.z * pose.z)).toDouble())).toFloat()
+                pose.roll = dir * (up - 0.6f * s.weave * cos(t * 0.9f + s.behind))
                 col!!.set(pose.x - half, pose.y - halfY, pose.z - half, pose.x + half, pose.y + halfY, pose.z + half)
             }
         }
         val first = k.dyn.size
-        for (s in train) loop(s, 70f, 610f, 22f, 1f, 0.6f, if (s.name == "tie") 16f else 10f)
-        loop(Slot("delorean", 0f, 0f, 0f, 4f), -170f, 560f, 17f, -1f, 2.4f, 14f)
+        for (s in trench) loop(s, 0f, 476f, 22f, 1f, -0.05f)
+        for (s in outside) loop(s, 70f, 610f, 22f, 1f, 0.6f)
+        loop(Slot("delorean", 0f, 0f, 0f, 4f), -170f, 560f, 17f, -1f, 2.4f)
         return k.dyn.subList(first, k.dyn.size).toList()
     }
 

@@ -194,6 +194,8 @@ class HudOverlayView(context: Context) : View(context) {
         if (coopText.isNotEmpty()) c.drawText(coopText, tx, h * 0.30f - 26 * dp, text)
         if (droneText.isNotEmpty()) c.drawText(droneText, tx, h * 0.30f - (if (coopText.isNotEmpty()) 44 else 26) * dp, text)
         if (creditText.isNotEmpty()) c.drawText(creditText, 10 * dp, h - 8 * dp, text)
+        val orbit = Telemetry.orbitText
+        if (orbit.isNotEmpty()) c.drawText(orbit, tx, h * 0.30f - (if (coopText.isNotEmpty()) 62 else 44) * dp, text)
         if (reframeProgress >= 0f) {
             // Reframe: progress bar along the bottom with the time and the hint
             val bx0 = w * 0.2f; val bx1 = w * 0.8f; val by = h - 30 * dp

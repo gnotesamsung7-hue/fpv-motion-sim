@@ -18,6 +18,7 @@ object CityModels {
     // ships from his STL files at real size, nose toward -Z, centred (make_ships.py)
     @Volatile var deathStar: City? = null; private set
     @Volatile var deathStarR: RadiusMap? = null; private set
+    @Volatile var deathStarBand: RadiusMap? = null; private set     // fine map of the trench band
     @Volatile var ships: Map<String, City> = emptyMap(); private set
     val SHIP_NAMES = listOf("falcon", "xwing", "tie", "delorean")
 
@@ -26,6 +27,7 @@ object CityModels {
         qcShrine = try { parse(read("qc_shrine.fpvsim.bin")) } catch (_: Exception) { null }
         deathStar = try { parse(read("deathstar.fpvsim.bin")) } catch (_: Exception) { null }
         deathStarR = try { radiusMap(read("deathstar_r.bin")) } catch (_: Exception) { null }
+        deathStarBand = try { radiusMap(read("deathstar_band.bin")) } catch (_: Exception) { null }
         val sh = HashMap<String, City>()
         for (n in SHIP_NAMES) try { sh[n] = parse(read("ship_$n.fpvsim.bin")) } catch (_: Exception) {}
         ships = sh
@@ -33,10 +35,13 @@ object CityModels {
 
     fun radiusMap(bytes: ByteArray): RadiusMap {
         val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        require(b.get().toInt() == 'F'.code && b.get().toInt() == 'P'.code && b.get().toInt() == 'V'.code && b.get().toInt() == 'R'.code) { "not a radius map" }
+        require(b.get().toInt() == 'F'.code && b.get().toInt() == 'P'.code && b.get().toInt() == 'V'.code) { "not a radius map" }
+        val kind = b.get().toInt()      // 'R' whole sphere, 'B' band with its first latitude
+        require(kind == 'R'.code || kind == 'B'.code) { "not a radius map" }
         val cols = b.short.toInt() and 0xFFFF; val rows = b.short.toInt() and 0xFFFF; val step = b.float
-        val r = ShortArray(cols * rows); b.asShortBuffer().get(r)
-        return RadiusMap(cols, rows, step, r)
+        val lat0 = if (kind == 'B'.code) b.float else -90f
+        val r = ShortArray(cols * rows); b.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(r)
+        return RadiusMap(cols, rows, step, r, lat0)
     }
 
     /** A road's centre line saved by osm_city.py --paths (driving direction for one-way roads), and its lane count. */

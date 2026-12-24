@@ -26,6 +26,7 @@ object Telemetry {
     @Volatile var bestStreak = 0
     @Volatile var fps = 0
     @Volatile var targetM = 99f      // distance to the nearest chase target (cars), 99 = none
+    @Volatile var orbitText = ""     // Death Star: your orbit's low and high points while in space
 }
 
 /** Byte offsets, scales and IMU zero point for the HID packet. Saved in SharedPreferences. */
