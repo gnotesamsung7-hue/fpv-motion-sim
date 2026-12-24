@@ -15,6 +15,7 @@ enum class Scenario(val label: String) {
     CONCERT("Concert"), SKATEPARK("Skatepark"), RESORT("Resort"), ARENA("Arena"),
     HOLO_GAPS("Holo Gap Run (Neo)"), HOLO_CHASE("Holo Drift Chase (Avata)"),
     QC_CIRCLE("Quezon City: Memorial Circle"),
+    DEATH_STAR("Death Star (Practice)"),
 }
 
 enum class GapTier(val label: String, val clearance: Float) {
@@ -26,6 +27,7 @@ class Pose {
     var x = 0f; var y = 0f; var z = 0f
     var yaw = 0f       // degrees, same rotation as LowPolyMeshBuilder.at()
     var tilt = 0f      // degrees around local X, applied after yaw
+    var roll = 0f      // degrees around local Z (bank), applied after tilt; + lifts the right side
     var sx = 1f; var sy = 1f; var sz = 1f
     var visible = true
 }
@@ -61,7 +63,11 @@ class SceneData(
     val drone: String,                    // the level's own drone key ("neo" / "avata"); you can pick another per level
     val targets: List<DynamicObject>,     // things to chase (cars); their distance shows on the OSD
     val thirdPersonDefault: Boolean,
-)
+) {
+    var ceiling = 120f                  // physics ceiling (m)
+    var far = 700f                      // camera far plane (m)
+    var shell: StationShell? = null     // round station surface collider (Death Star)
+}
 
 private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
 private val CITY_DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0018f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)   // DAY with lighter haze: see across the city
@@ -70,6 +76,8 @@ private val NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0120f, floatArrayOf
 private val NEON = SceneEnv(0x010208, 0x0B1235, 0x060A1C, 0.0100f, floatArrayOf(0.2f, 0.9f, 0.4f), 0x4A5A90, 0x262A48)
 /** GabrielFPV holo look: near-black green world, neon-green edges (same colors as the portfolio site). */
 private val HOLO = SceneEnv(0x010604, 0x06281A, 0x020A06, 0.0180f, floatArrayOf(0.4f, 0.8f, 0.5f), 0xC8F5DC, 0x2E5A46)
+/** Deep space: black sky, almost no haze, hard white sun from the east. */
+private val SPACE = SceneEnv(0x000000, 0x03050B, 0x010206, 0.00022f, floatArrayOf(0.75f, 0.4f, 0.5f), 0xFFF4E6, 0x3A3F4A)
 private const val NEON_G = 0x3DFFB0
 private const val NEON_FILL = 0x0D4A2E
 
@@ -331,6 +339,7 @@ object Scenarios {
         Scenario.HOLO_GAPS -> holoGapRun()
         Scenario.HOLO_CHASE -> holoDriftChase()
         Scenario.QC_CIRCLE -> qcCircle()
+        Scenario.DEATH_STAR -> deathStar()
     }
 
     // ------------------------------------------------------------------ Quezon City: Memorial Circle (real map)
@@ -375,6 +384,191 @@ object Scenarios {
                 col!!.set(pose.x - half, 0f, pose.z - half, pose.x + half, model.height, pose.z + half)
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Death Star (practice, in space)
+    // The station is Mark's STL at 1 km across (models/deathstar/make_deathstar.py), centred on (0, 0, 0),
+    // dish to the west. A reactor tunnel (our own design, built here) runs in from the east along +X at the
+    // equator, crossing the trench, to a reactor hall in the middle. Ships from his STL files at real size fly loops.
+    private const val DS_TW = 15f       // tunnel half width (z)
+    private const val DS_TH = 12f       // tunnel half height (y)
+    private const val DS_HALL = 80f     // reactor hall half size (inside)
+    private const val DS_MOUTH = 512f   // outer face of the entrance collar
+
+    private fun deathStar(): SceneData {
+        val k = Kit(); val m = k.m
+        k.floorY = -3000f
+        CityModels.deathStar?.let { m.raw(it.mesh) }
+        spaceSky(k)
+        reactorTunnel(k)
+        // Practice gates round the station, ~60 m above the trench, plus one over the north pole
+        squareGate(k, 0f, 0f, -560f, 0, 30f, "Orbit North")
+        squareGate(k, -560f, 0f, 0f, 2, 30f, "Orbit West")
+        squareGate(k, 0f, 0f, 560f, 0, 30f, "Orbit South")
+        squareGate(k, 0f, 560f, 0f, 0, 30f, "North Pole")
+        val ships = shipLoops(k)
+        // Start 130 m east of the tunnel mouth, facing west toward it
+        val sc = k.finish(Scenario.DEATH_STAR, floatArrayOf(640f, 0f, 0f, -PIf / 2), SPACE, drone = "avata", targets = ships)
+        sc.ceiling = 3000f; sc.far = 3200f
+        CityModels.deathStarR?.let {
+            sc.shell = StationShell(0f, 0f, 0f, it, Aabb(DS_HALL, -DS_TH, -DS_TW, DS_MOUTH + 2f, DS_TH, DS_TW))
+        }
+        return sc
+    }
+
+    /** Stars on a far sphere and a bright sun disc (emissive, seeded so they never move). */
+    private fun spaceSky(k: Kit) {
+        val rnd = java.util.Random(1977)
+        val r = 2200f
+        fun spot(ux: Float, uy: Float, uz: Float, size: Float, color: Int, b: LowPolyMeshBuilder) {
+            // two tangent directions
+            val ax = if (abs(uy) < 0.9f) 0f else 1f; val ay = if (abs(uy) < 0.9f) 1f else 0f
+            var tx = ay * uz; var ty = -ax * uz; var tz = ax * uy - ay * ux          // a x u
+            val tl = sqrt(tx * tx + ty * ty + tz * tz); tx /= tl; ty /= tl; tz /= tl
+            val bx = uy * tz - uz * ty; val by = uz * tx - ux * tz; val bz = ux * ty - uy * tx
+            val cx = ux * r; val cy = uy * r; val cz = uz * r; val h = size / 2
+            b.quad(cx - tx * h - bx * h, cy - ty * h - by * h, cz - tz * h - bz * h,
+                cx + tx * h - bx * h, cy + ty * h - by * h, cz + tz * h - bz * h,
+                cx + tx * h + bx * h, cy + ty * h + by * h, cz + tz * h + bz * h,
+                cx - tx * h + bx * h, cy - ty * h + by * h, cz - tz * h + bz * h, color, 1f)
+        }
+        repeat(1400) {
+            val y = rnd.nextFloat() * 2f - 1f; val a = rnd.nextFloat() * 2f * PIf; val h = sqrt(1f - y * y)
+            val bright = rnd.nextFloat()
+            val c = if (bright > 0.93f) 0xFFFFFF else if (bright > 0.7f) 0xC8D2E6 else 0x7E8698
+            spot(h * cos(a), y, h * sin(a), 2.2f + bright * 3.5f, c, k.m)
+        }
+        val sd = SPACE.sunDir; val sl = sqrt(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2])
+        spot(sd[0] / sl, sd[1] / sl, sd[2] / sl, 90f, 0xFFF6E8, k.m)
+        spot(sd[0] / sl, sd[1] / sl, sd[2] / sl, 260f, 0xFFE2B0, k.g)
+    }
+
+    /** Square fly-through frame across [axis] (0 = fly along X, 2 = along Z), opening [size] m, glowing edge. */
+    private fun squareGate(k: Kit, cx: Float, cy: Float, cz: Float, axis: Int, size: Float, label: String, color: Int = 0x2DE2FF) {
+        val h = size / 2; val bar = 2.5f; val d = 1.5f
+        if (axis == 0) {
+            k.solidMM(cx - d, cy + h, cz - h - bar, cx + d, cy + h + bar, cz + h + bar, color, 1f)
+            k.solidMM(cx - d, cy - h - bar, cz - h - bar, cx + d, cy - h, cz + h + bar, color, 1f)
+            k.solidMM(cx - d, cy - h, cz - h - bar, cx + d, cy + h, cz - h, color, 1f)
+            k.solidMM(cx - d, cy - h, cz + h, cx + d, cy + h, cz + h + bar, color, 1f)
+            k.gap(cx - d - 1f, cy - h, cz - h, cx + d + 1f, cy + h, cz + h, label, 0)
+        } else {
+            k.solidMM(cx - h - bar, cy + h, cz - d, cx + h + bar, cy + h + bar, cz + d, color, 1f)
+            k.solidMM(cx - h - bar, cy - h - bar, cz - d, cx + h + bar, cy - h, cz + d, color, 1f)
+            k.solidMM(cx - h - bar, cy - h, cz - d, cx - h, cy + h, cz + d, color, 1f)
+            k.solidMM(cx + h, cy - h, cz - d, cx + h + bar, cy + h, cz + d, color, 1f)
+            k.gap(cx - h, cy - h, cz - d - 1f, cx + h, cy + h, cz + d + 1f, label, 2)
+        }
+    }
+
+    /** Reactor tunnel from the east face to the hall, three baffle walls, and the reactor hall with its core. */
+    private fun reactorTunnel(k: Kit) {
+        val m = k.m
+        val wall = 0x4E545C; val floor = 0x3A3F46; val roof = 0x444950; val lite = 0x9FE8FF
+        val x0 = DS_HALL + 4f; val x1 = DS_MOUTH
+        // Entrance collar (hides the cut edge of the station) and the tunnel shell
+        val c0 = 476f
+        k.solidMM(c0, DS_TH, -DS_TW - 8f, x1, DS_TH + 8f, DS_TW + 8f, 0x5A6068)
+        k.solidMM(c0, -DS_TH - 8f, -DS_TW - 8f, x1, -DS_TH, DS_TW + 8f, 0x5A6068)
+        k.solidMM(c0, -DS_TH, -DS_TW - 8f, x1, DS_TH, -DS_TW, 0x5A6068)
+        k.solidMM(c0, -DS_TH, DS_TW, x1, DS_TH, DS_TW + 8f, 0x5A6068)
+        m.boxMinMax(x1 - 0.1f, DS_TH, -DS_TW - 0.6f, x1 + 0.05f, DS_TH + 0.6f, DS_TW + 0.6f, lite, 1f)
+        m.boxMinMax(x1 - 0.1f, -DS_TH - 0.6f, -DS_TW - 0.6f, x1 + 0.05f, -DS_TH, DS_TW + 0.6f, lite, 1f)
+        k.solidMM(x0, -DS_TH - 3f, -DS_TW - 3f, c0, -DS_TH, DS_TW + 3f, floor)
+        k.solidMM(x0, DS_TH, -DS_TW - 3f, c0, DS_TH + 3f, DS_TW + 3f, roof)
+        k.solidMM(x0, -DS_TH, -DS_TW - 3f, c0, DS_TH, -DS_TW, wall)
+        k.solidMM(x0, -DS_TH, DS_TW, c0, DS_TH, DS_TW + 3f, wall)
+        k.gap(x1 - 6f, -DS_TH, -DS_TW, x1 + 1f, DS_TH, DS_TW, "Tunnel entrance", 0)
+        // Light ribs every 25 m and a dashed amber centre line
+        var x = x0 + 10f
+        while (x < x1 - 4f) {
+            m.boxMinMax(x, -DS_TH, -DS_TW, x + 0.6f, DS_TH, -DS_TW + 0.08f, lite, 1f)
+            m.boxMinMax(x, -DS_TH, DS_TW - 0.08f, x + 0.6f, DS_TH, DS_TW, lite, 1f)
+            m.boxMinMax(x, DS_TH - 0.08f, -DS_TW, x + 0.6f, DS_TH, DS_TW, lite, 1f)
+            x += 25f
+        }
+        x = x0 + 4f
+        while (x < x1 - 4f) { m.boxMinMax(x, -DS_TH, -0.4f, x + 4f, -DS_TH + 0.06f, 0.4f, 0xFFB347, 1f); x += 10f }
+        // Baffles: a wall across the tunnel with one 8 m window, in a different corner each time
+        val baffles = listOf(floatArrayOf(400f, -8f, -4f), floatArrayOf(300f, 7f, 4f), floatArrayOf(200f, 0f, -5f))
+        for ((i, b) in baffles.withIndex()) {
+            val bx = b[0]; val oz = b[1]; val oy = b[2]
+            k.wallZ(bx, -DS_TW, DS_TW, -DS_TH, DS_TH, listOf(floatArrayOf(oz - 4f, oz + 4f, oy - 4f, oy + 4f)), 0x5F666F, t = 1.6f)
+            k.bars(m, 1.7f, 8f, 8f, bx, oy, oz, 0.18f, 0xFF5A4E)
+            k.bars(k.g, 1.7f, 8f, 8f, bx, oy, oz, 0.6f, 0xFF5A4E)
+            k.gap(bx - 1.6f, oy - 4f, oz - 4f, bx + 1.6f, oy + 4f, oz + 4f, "Baffle ${i + 1}", 0)
+        }
+        // Reactor hall: hollow cube, tunnel comes in through the east wall
+        val H = DS_HALL; val T = 4f; val hall = 0x353A41
+        k.wallZ(H + T / 2, -H - T, H + T, -H - T, H + T, listOf(floatArrayOf(-DS_TW, DS_TW, -DS_TH, DS_TH)), hall, t = T)
+        k.solidMM(-H - T, -H - T, -H - T, -H, H + T, H + T, hall)
+        k.solidMM(-H - T, -H - T, -H - T, H + T, -H, H + T, 0x2E3238)
+        k.solidMM(-H - T, H, -H - T, H + T, H + T, H + T, hall)
+        k.solidMM(-H - T, -H - T, -H - T, H + T, H + T, -H, hall)
+        k.solidMM(-H - T, -H - T, H, H + T, H + T, H + T, hall)
+        // Wall light bands
+        for (yy in floatArrayOf(-40f, 0f, 40f)) {
+            m.boxMinMax(-H + 0.02f, yy, -H, -H + 0.1f, yy + 1f, H, lite, 1f)
+            m.boxMinMax(-H, yy, -H + 0.02f, H, yy + 1f, -H + 0.1f, lite, 1f)
+            m.boxMinMax(-H, yy, H - 0.1f, H, yy + 1f, H - 0.02f, lite, 1f)
+        }
+        // The core: a glowing ball on a shaft from floor to ceiling, with a ring round it
+        val coreR = 18f
+        m.sphere(0f, 0f, 0f, coreR, 0xFFD27A, 1f, seg = 16, rings = 10)
+        k.g.sphere(0f, 0f, 0f, coreR * 1.5f, 0xFF9A3C, 1f, seg = 16, rings = 10)
+        k.col(-coreR * 0.8f, -coreR * 0.8f, -coreR * 0.8f, coreR * 0.8f, coreR * 0.8f, coreR * 0.8f)
+        k.col(-coreR * 0.5f, -coreR, -coreR * 0.5f, coreR * 0.5f, coreR, coreR * 0.5f)
+        k.col(-coreR, -coreR * 0.5f, -coreR * 0.5f, coreR, coreR * 0.5f, coreR * 0.5f)
+        k.col(-coreR * 0.5f, -coreR * 0.5f, -coreR, coreR * 0.5f, coreR * 0.5f, coreR)
+        k.solid(0f, -H, 0f, 7f, H - coreR + 2f, 7f, 0x50565E)
+        k.solid(0f, coreR - 2f, 0f, 7f, H - coreR + 2f, 7f, 0x50565E)
+        m.flatRing(coreR + 8f, coreR + 10f, 0x2DE2FF, y = 0f, segs = 48, emit = 1f)
+        // Four energy pylons in the corners
+        for (sx in floatArrayOf(-1f, 1f)) for (sz in floatArrayOf(-1f, 1f)) {
+            k.solid(sx * 55f, -H, sz * 55f, 5f, 2 * H, 5f, 0x454B53)
+            for (yy in floatArrayOf(-50f, -20f, 10f, 40f)) m.box(sx * 55f, yy, sz * 55f, 5.6f, 1.2f, 5.6f, 0xFF9A3C, 1f)
+        }
+        // Core gate on the far (west) side: fly round the core and through it, then back out
+        squareGate(k, -50f, 0f, 0f, 0, 20f, "Reactor core", color = 0xFF5A4E)
+    }
+
+    /**
+     * Ships on loops round the station at real size: the Falcon leads with the X-wing on its wing and three
+     * TIE fighters behind, anticlockwise from above at 22 m/s (80 km/h); the DeLorean flies its own lower loop
+     * the other way at 17 m/s (61 km/h). Returns the ships as chase targets.
+     */
+    private fun shipLoops(k: Kit): List<DynamicObject> {
+        val ships = CityModels.ships
+        class Slot(val name: String, val behind: Float, val out: Float, val up: Float, val weave: Float)
+        val train = listOf(
+            Slot("falcon", 0f, 0f, 0f, 0f), Slot("xwing", 12f, 30f, 6f, 3f),
+            Slot("tie", 70f, -14f, 8f, 9f), Slot("tie", 85f, 16f, -6f, 9f), Slot("tie", 100f, 0f, 14f, 9f),
+        )
+        fun loop(s: Slot, cy: Float, r: Float, v: Float, dir: Float, start: Float, bank: Float) {
+            val c = ships[s.name] ?: return
+            var lo = floatArrayOf(1e9f, 1e9f, 1e9f); var hi = floatArrayOf(-1e9f, -1e9f, -1e9f)
+            for (i in c.mesh.indices step 10) for (a in 0..2) { lo[a] = min(lo[a], c.mesh[i + a]); hi[a] = max(hi[a], c.mesh[i + a]) }
+            val half = 0.5f * max(hi[0] - lo[0], hi[2] - lo[2]); val halfY = 0.5f * (hi[1] - lo[1]) + 0.25f * (hi[0] - lo[0])
+            val rr = r + s.out
+            var th = start - dir * s.behind / rr
+            var lastT = -1f
+            k.dynamicMesh(c.mesh) { t, pose, col ->
+                val dt = if (lastT < 0f) 0f else (t - lastT).coerceIn(0f, 0.1f)
+                lastT = t
+                th += dir * v / rr * dt
+                val wv = s.weave * sin(t * 0.9f + s.behind)
+                pose.x = rr * cos(th); pose.z = rr * sin(th)
+                pose.y = cy + s.up + wv
+                val fx = -sin(th) * dir; val fz = cos(th) * dir
+                pose.yaw = Math.toDegrees(atan2(-fx, -fz).toDouble()).toFloat()
+                pose.roll = -dir * (bank + 0.6f * s.weave * cos(t * 0.9f + s.behind))
+                col!!.set(pose.x - half, pose.y - halfY, pose.z - half, pose.x + half, pose.y + halfY, pose.z + half)
+            }
+        }
+        val first = k.dyn.size
+        for (s in train) loop(s, 70f, 610f, 22f, 1f, 0.6f, if (s.name == "tie") 16f else 10f)
+        loop(Slot("delorean", 0f, 0f, 0f, 4f), -170f, 560f, 17f, -1f, 2.4f, 14f)
+        return k.dyn.subList(first, k.dyn.size).toList()
     }
 
     // ------------------------------------------------------------------ Gap practice course

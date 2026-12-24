@@ -6,6 +6,7 @@ Gabriel FPV Sim lets you practice FPV drone flying on your phone.
 You fly through gaps, chase cars, and film practice shots at a wedding, a house, a concert and more.
 Two holo levels use the real 3D scans of the DJI Neo and DJI Avata.
 You can also fly the DJI Avata 360. Its 360° camera lets you look anywhere, during and after the flight.
+There is also a space level: the Death Star, with real-size ships flying around it.
 
 ## What you need
 
@@ -70,6 +71,28 @@ Tap the level name at the top of the flight screen. A list opens.
 - **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
 - **Holo Drift Chase (Avata)**: chase the sports car, Towner and Hijet, in neon, drifting around a track. Fly under the 5 bridges.
 - **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road. Buildings, roads, parks and trees come from OpenStreetMap.
+- **Death Star (Practice)**: fly in space around a Death Star 1 km across. Ships fly loops around it at real size (see below).
+
+## Fly the Death Star
+
+You start in space, facing a tunnel in the Death Star's middle groove (the trench).
+
+1. Fly through the tunnel mouth. The **Tunnel entrance** gate counts.
+2. Inside are 3 walls, each with one small window. The window is in a different corner each time. Fly through all 3.
+3. The tunnel ends in a big hall with a glowing core. Fly round the core and through the red **Reactor core** gate behind it.
+4. Turn round and fly back out the way you came.
+
+Outside, 4 blue gates float around the station: **Orbit North**, **Orbit West**, **Orbit South** and **North Pole**.
+
+The ships fly loops around the station:
+- the Millennium Falcon (34.75 m long), with an X-wing (13.4 m) beside it and 3 TIE fighters (7.24 m) behind,
+- the flying DeLorean (4.3 m), on its own lower loop the other way.
+
+The Falcon group flies at about 80 km/h. The DeLorean flies at about 60 km/h.
+To keep up with them, use **Sport**. The **CAR** number shows how far you are from the nearest ship.
+
+There is no ground here. You float until you push the trigger. The station surface is solid.
+You can fly down into the trench and into the big dish.
 
 ## Set up the race (Car Chase)
 
@@ -157,7 +180,7 @@ The saved flight is cleared when you close the app.
 - **STREAK** counts clean openings in a row. It goes back to 0 when you bump something.
 - The screen edge flashes green for a clean pass. It flashes red for a bump.
 - **PROXIMITY** appears when you are very close to something.
-- **CAR** shows how far you are from the cars in the chase levels.
+- **CAR** shows how far you are from the cars in the chase levels, or from the nearest ship on the Death Star.
 
 ## Change how fast the drone reacts
 
@@ -241,6 +264,8 @@ Tap **Share link** to send it in a message.
 - In Quezon City, climb to about 60 m. Fly between the three towers of the shrine, just under the angels.
 - Follow a minivan round Elliptical Road at 5 to 10 m. The cars are solid, so keep your distance.
 - In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
+- On the Death Star, fly the trench just above the floor. Then pull up and join the Falcon's loop.
+- Slow down before each tunnel window. Line up first, then push through.
 
 ## If something goes wrong
 
@@ -257,9 +282,11 @@ Tap **Share link** to send it in a message.
 - If **Reframe** says to fly first, fly at least one second in **360°** mode.
 - If the camera view looks stuck sideways, double-tap the screen.
 - If no car is ticked in **Race Setup**, all four cars run.
+- If you can't catch the ships on the Death Star, switch to **Sport**. In **Normal** they are faster than you.
+- If you lose the station in space, tap **Reset Position**.
 
 ## Version
 
-Gabriel FPV Sim 2.2.1 – 23 December 2026
+Gabriel FPV Sim 2.3.0 – 24 December 2026
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

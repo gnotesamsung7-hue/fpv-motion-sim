@@ -1,9 +1,12 @@
 package com.markdave.fpvsim
 
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -33,6 +36,50 @@ class Aabb(
         /** Box standing on (cx, y, cz) with size sx * sy * sz. */
         fun of(cx: Float, y: Float, cz: Float, sx: Float, sy: Float, sz: Float) =
             Aabb(cx - sx / 2, y, cz - sz / 2, cx + sx / 2, y + sy, cz + sz / 2)
+    }
+}
+
+/**
+ * Surface radius of a big round body (the Death Star) on a latitude/longitude grid, from make_deathstar.py.
+ * Row j = latitude -90 + j * step, column i = longitude i * step, longitude = atan2(z, x); values in decimetres.
+ */
+class RadiusMap(val cols: Int, val rows: Int, val step: Float, private val r: ShortArray) {
+    val max: Float = r.maxOf { it.toInt() and 0xFFFF } / 10f
+    private fun at(i: Int, j: Int) = (r[j.coerceIn(0, rows - 1) * cols + Math.floorMod(i, cols)].toInt() and 0xFFFF) / 10f
+
+    /** Surface radius toward the unit direction (ux, uy, uz). */
+    fun radius(ux: Float, uy: Float, uz: Float): Float {
+        val lat = Math.toDegrees(asin(uy.coerceIn(-1f, 1f)).toDouble()).toFloat()
+        var lon = Math.toDegrees(atan2(uz, ux).toDouble()).toFloat()
+        if (lon < 0f) lon += 360f
+        val fj = (lat + 90f) / step; val fi = lon / step
+        val j = floor(fj).toInt(); val i = floor(fi).toInt(); val tj = fj - j; val ti = fi - i
+        return (at(i, j) * (1 - ti) + at(i + 1, j) * ti) * (1 - tj) + (at(i, j + 1) * (1 - ti) + at(i + 1, j + 1) * ti) * tj
+    }
+}
+
+/**
+ * A round station centred at (cx, cy, cz), solid out to its surface (trench and dish included),
+ * except inside [hole] (the tunnel, which has its own box walls). Only the outer [skin] metres push you out,
+ * so the rooms deep inside are free.
+ */
+class StationShell(val cx: Float, val cy: Float, val cz: Float, val map: RadiusMap, val hole: Aabb, val skin: Float = 40f) {
+    private val n = FloatArray(3)
+
+    /** Surface normal at direction u with surface radius rs (from the slope of the radius map). */
+    fun normal(ux: Float, uy: Float, uz: Float, rs: Float): FloatArray {
+        val h = sqrt(ux * ux + uz * uz)
+        val ex: Float; val ez: Float
+        if (h > 1e-4f) { ex = -uz / h; ez = ux / h } else { ex = 1f; ez = 0f }         // east
+        val nx = -uy * ux / max(h, 1e-4f); val nz = -uy * uz / max(h, 1e-4f); val ny = h  // north
+        val d = 0.005f
+        fun rAt(ax: Float, ay: Float, az: Float): Float { val l = sqrt(ax * ax + ay * ay + az * az); return map.radius(ax / l, ay / l, az / l) }
+        val ge = (rAt(ux + ex * d, uy, uz + ez * d) - rs) / (d * rs)
+        val gn = (rAt(ux + nx * d, uy + ny * d, uz + nz * d) - rs) / (d * rs)
+        var ox = ux - ge * ex - gn * nx; var oy = uy - gn * ny; var oz = uz - ge * ez - gn * nz
+        val l = sqrt(ox * ox + oy * oy + oz * oz); ox /= l; oy /= l; oz /= l
+        n[0] = ox; n[1] = oy; n[2] = oz
+        return n
     }
 }
 
@@ -81,6 +128,8 @@ class FpvPhysicsEngine {
     val radius get() = kind.radius  // prop-guard hitbox
     var clipCount = 0
     var nearestObstacle = 99f
+    var ceiling = 120f                  // most levels; open-sky levels raise it
+    var shell: StationShell? = null     // the Death Star surface, when flying there
 
     private var sThr = 0f; private var sPitch = 0f; private var sRoll = 0f; private var sJx = 0f; private var sJy = 0f
     private var lastClipTime = -10f
@@ -161,7 +210,8 @@ class FpvPhysicsEngine {
             vx *= 0.9f; vz *= 0.9f
             if (hard) clip(events)
         }
-        if (y > 120f) { y = 120f; if (vy > 0) vy = 0f }
+        if (y > ceiling) { y = ceiling; if (vy > 0) vy = 0f }
+        shell?.let { collideShell(it, events) }
         for (b in colliders) {
             if (x < b.minX - radius || x > b.maxX + radius || y < b.minY - radius || y > b.maxY + radius ||
                 z < b.minZ - radius || z > b.maxZ + radius) continue
@@ -192,8 +242,35 @@ class FpvPhysicsEngine {
         }
     }
 
+    private fun collideShell(s: StationShell, events: FlightEvents) {
+        val dx = x - s.cx; val dy = y - s.cy; val dz = z - s.cz
+        val d = sqrt(dx * dx + dy * dy + dz * dz)
+        if (d > s.map.max + radius || d < 1f || s.hole.contains(x, y, z)) return
+        val ux = dx / d; val uy = dy / d; val uz = dz / d
+        val rs = s.map.radius(ux, uy, uz)
+        val pen = rs + radius - d
+        if (pen <= 0f || pen > s.skin) return
+        val n = s.normal(ux, uy, uz, rs)
+        val push = pen * max(n[0] * ux + n[1] * uy + n[2] * uz, 0.2f)   // a wall leans: push less than the radial depth
+        x += n[0] * push; y += n[1] * push; z += n[2] * push
+        val vn = vx * n[0] + vy * n[1] + vz * n[2]
+        if (vn < 0) {
+            vx -= 1.3f * vn * n[0]; vy -= 1.3f * vn * n[1]; vz -= 1.3f * vn * n[2]
+            vx *= 0.7f; vy *= 0.7f; vz *= 0.7f
+            clip(events)
+        }
+    }
+
     private fun nearest(colliders: List<Aabb>): Float {
         var best = 99f
+        shell?.let { s ->
+            val dx = x - s.cx; val dy = y - s.cy; val dz = z - s.cz
+            val d = sqrt(dx * dx + dy * dy + dz * dz)
+            if (d > 1f && d < s.map.max + 99f && !s.hole.contains(x, y, z)) {
+                val gap = d - s.map.radius(dx / d, dy / d, dz / d) - radius
+                if (gap > -s.skin) best = min(best, max(gap, 0f))
+            }
+        }
         for (b in colliders) {
             val dx = max(max(b.minX - x, 0f), x - b.maxX)
             val dy = max(max(b.minY - y, 0f), y - b.maxY)

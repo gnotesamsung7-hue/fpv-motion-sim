@@ -713,6 +713,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                     "Chase cars (sports car, Asia Towner, Daihatsu Hijet): 3D files supplied by Mark Dave\n" +
                     "Suzuki Every-style van: modelled from Mark Dave's pictures\n" +
                     "Quezon City map data © OpenStreetMap contributors (ODbL), openstreetmap.org/copyright\n" +
+                    "Death Star stage: Death Star, Millennium Falcon, X-wing, TIE fighter and DeLorean from 3D files supplied by Mark Dave (personal use); reactor tunnel and hall: our own design\n" +
                     "Built with Kotlin and OpenGL ES 3.0\n" +
                     "QR codes: ZXing (Apache License 2.0)\n\n" +
                     "Not affiliated with or endorsed by DJI."

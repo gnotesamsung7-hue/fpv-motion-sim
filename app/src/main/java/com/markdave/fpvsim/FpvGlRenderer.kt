@@ -402,6 +402,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val phone = RemoteInput.active
         val usb = !phone && ControllerState.usbActive
         val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
+        physics.ceiling = sc.ceiling; physics.shell = sc.shell
         physics.step(
             dt, thr,
             if (phone) RemoteInput.pitchDeg else if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
@@ -732,6 +733,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         Matrix.translateM(model, 0, p.x, p.y, p.z)
         if (p.yaw != 0f) Matrix.rotateM(model, 0, p.yaw, 0f, 1f, 0f)
         if (p.tilt != 0f) Matrix.rotateM(model, 0, p.tilt, 1f, 0f, 0f)
+        if (p.roll != 0f) Matrix.rotateM(model, 0, p.roll, 0f, 0f, 1f)
         if (p.sx != 1f || p.sy != 1f || p.sz != 1f) Matrix.scaleM(model, 0, p.sx, p.sy, p.sz)
     }
 
@@ -739,7 +741,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         sc: SceneData, w: Int, h: Int, fovY: Float,
         ex: Float, ey: Float, ez: Float, f: FloatArray, ux: Float, uy: Float, uz: Float, drawOwnDrone: Boolean = false,
     ) {
-        Matrix.perspectiveM(proj, 0, fovY, w.toFloat() / h.coerceAtLeast(1), 0.05f, 700f)
+        Matrix.perspectiveM(proj, 0, fovY, w.toFloat() / h.coerceAtLeast(1), 0.05f, sc.far)
         Matrix.setLookAtM(view, 0, ex, ey, ez, ex + f[0], ey + f[1], ez + f[2], ux, uy, uz)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
         val env = sc.env

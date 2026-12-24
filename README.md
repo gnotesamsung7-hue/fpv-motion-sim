@@ -5,7 +5,7 @@ Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over 
 
 **How to use the app: see the [User Guide](USER_GUIDE.md).** This README covers setup (GitHub, building, installing).
 
-Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit: pick the cars, 1-8 of them, Day / Golden Hour / Night), Quezon City: Memorial Circle (real map), Wedding, Real Estate one-take, Concert,
+Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit: pick the cars, 1-8 of them, Day / Golden Hour / Night), Quezon City: Memorial Circle (real map), Death Star (Practice, in space), Wedding, Real Estate one-take, Concert,
 Skatepark, Beach Resort & Marina, Gate Arena, plus **Holo Gap Run (Neo)** and **Holo Drift Chase (Avata)**
 built from the GabrielFPV portfolio's 3D scans. Fly the DJI Neo, Avata or **Avata 360** in any level; the Avata 360
 has a 360° camera mode (look anywhere while flying) and **Reframe** (replay the flight, pick the angle, record it).
@@ -138,6 +138,12 @@ and `.blend`. Run it the same way with the STL folder and an output folder, then
 the Blender script for the Quezon Memorial Shrine `make_qc_shrine.py` (with its `.glb` and `.blend`; run with `python3 make_qc_shrine.py out` after `pip install bpy`),
 and the result as `.glb` and a top-view picture. Map data © OpenStreetMap contributors, ODbL (openstreetmap.org/copyright).
 Run `python3 models/city/osm_city.py models/city/qc_circle.osm --out out --name qc_circle --skip w5137720,w582383884,w582383885,w582383886,w582383887,w582383888 --clear="-253.7,83.8,72" --paths "Elliptical Road"` and copy `out/qc_circle.fpvsim.bin` to `app/src/main/assets/`.
+
+**Death Star stage:** `models/deathstar/` holds `make_deathstar.py` (Mark's Death Star STL to a 1 km station with a tunnel hole,
+plus the surface radius map the physics uses) and `make_ships.py` (his Millennium Falcon, X-wing, TIE fighter and DeLorean STL files
+at real size), with each model's `.glb` and `.blend`. Run with `python3 make_deathstar.py -- <deathstar_1_5_10_5.stl> out` and
+`python3 make_ships.py -- <folder with the STL files> out` (after `pip install bpy`), then copy `out/*.fpvsim.bin` and `out/deathstar_r.bin`
+to `app/src/main/assets/`. The source STL files are Mark's own and are not in the repo; personal use only.
 
 **Avata 360 model:** `models/avata360/` holds the Blender script, `.glb` and `.blend`. To change the model, edit
 `make_avata360.py`, run it with Blender's Python (`pip install bpy`, then `python3 make_avata360.py out`) on a personal

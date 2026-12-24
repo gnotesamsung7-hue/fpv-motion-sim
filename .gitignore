@@ -10,3 +10,4 @@ local.properties
 secrets*
 captures/
 .DS_Store
+*.blend1

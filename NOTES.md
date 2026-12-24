@@ -44,6 +44,15 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.3.0 (24 Dec 2026): Death Star practice stage
+- New level `Scenario.DEATH_STAR` ("Death Star (Practice)"), added at the end of the enum. Space: SPACE env (black, fog 0.00022), no floor (floorY -3000), ceiling 3000 m, far plane 3200 m (new `SceneData.ceiling`, `.far`, `.shell`; renderer passes ceiling/shell to physics and uses `sc.far`).
+- Station: Mark's STL (deathstar_1_5_10_5, full sphere) at 1,000 m across, centred on (0,0,0), dish to the west (lat 25, lon 177). `models/deathstar/make_deathstar.py`: decimated to 40k triangles with smooth normals and panel/recess shading, the equator band (|y| < 21.8 m, ~2.5 deg) rebuilt from the radius map at 0.75 x 0.5 deg so the visible trench matches the physics, skirt under the band edges, square hole on +X for the tunnel. Asset `deathstar.fpvsim.bin` (FPVC v2, 154k vertices, 3.1 MB).
+- Physics: `RadiusMap` (deathstar_r.bin, "FPVR", 720 x 361, 0.5 deg, decimetres; raycast from the full-detail mesh) and `StationShell`: pushes the drone out along the surface normal (from the map's slope), only in the outer 40 m and not inside the tunnel box. Trench ~18 m deep, ~15 m wide; dish floor r 430. ~14 µs per step.
+- Reactor tunnel and hall are our own design (not the cutaway poster Mark sent): 30 x 24 m tunnel from x 84 to the collar at 512, light ribs every 25 m, 3 baffle walls with one 8 m window each (Baffle 1-3), 160 m cube hall with a glowing core on a shaft, 4 pylons, "Reactor core" gate on the far side. Outside gates: Orbit North / West / South, North Pole (30 m frames).
+- Ships from Mark's STL files at real size (`make_ships.py`): Millennium Falcon 34.75 m, X-wing T-65B 13.4 m (xwing_Rescaled file; the sliced one is the same ship in print parts), TIE fighter 7.24 m (sizes from the starwars.com databank / Wikipedia), DeLorean time machine (flying mode) 4.30 m overall. DeLorean voxel-remeshed (2.2 cm) before cutting down, because the file is many loose open parts. Falcon + X-wing + 3 TIEs loop anticlockwise at r 610, y 70, 22 m/s; DeLorean clockwise at r 560, y -170, 17 m/s. New `Pose.roll` (bank). Ships are chase targets and solid.
+- Level total ~238k vertices (holo levels ~240k). Not tested on a phone yet.
+- Personal use: Mark said licences don't matter for him; the repo and download link are public. The X-wing was not modelled by us; we waited for his file.
+
 ## v2.2.1 (23 Dec 2026): fixed signing key
 - APK is now signed with Mark's own fixed key (alias `fpvsim`) from GitHub Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Key and passwords are only in his Secrets folder (personal laptop + USB backup) and GitHub Secrets, never in the repo.
 - Builds up to 8 (v2.2.0) used a throwaway debug key per run, so moving to 2.2.1 needs one uninstall (loses saved settings). From 2.2.1 on, updates install over the old app.

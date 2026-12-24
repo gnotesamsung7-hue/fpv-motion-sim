@@ -14,9 +14,29 @@ object CityModels {
     @Volatile var qcCircle: City? = null; private set
     @Volatile var qcShrine: City? = null; private set     // Blender model: Quezon Memorial Shrine, plaza and QC sign
 
+    // Death Star stage (models/deathstar): the station from Mark's STL, 1 km across, and its surface radius map;
+    // ships from his STL files at real size, nose toward -Z, centred (make_ships.py)
+    @Volatile var deathStar: City? = null; private set
+    @Volatile var deathStarR: RadiusMap? = null; private set
+    @Volatile var ships: Map<String, City> = emptyMap(); private set
+    val SHIP_NAMES = listOf("falcon", "xwing", "tie", "delorean")
+
     fun load(read: (String) -> ByteArray) {
         qcCircle = try { parse(read("qc_circle.fpvsim.bin")) } catch (_: Exception) { null }
         qcShrine = try { parse(read("qc_shrine.fpvsim.bin")) } catch (_: Exception) { null }
+        deathStar = try { parse(read("deathstar.fpvsim.bin")) } catch (_: Exception) { null }
+        deathStarR = try { radiusMap(read("deathstar_r.bin")) } catch (_: Exception) { null }
+        val sh = HashMap<String, City>()
+        for (n in SHIP_NAMES) try { sh[n] = parse(read("ship_$n.fpvsim.bin")) } catch (_: Exception) {}
+        ships = sh
+    }
+
+    fun radiusMap(bytes: ByteArray): RadiusMap {
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        require(b.get().toInt() == 'F'.code && b.get().toInt() == 'P'.code && b.get().toInt() == 'V'.code && b.get().toInt() == 'R'.code) { "not a radius map" }
+        val cols = b.short.toInt() and 0xFFFF; val rows = b.short.toInt() and 0xFFFF; val step = b.float
+        val r = ShortArray(cols * rows); b.asShortBuffer().get(r)
+        return RadiusMap(cols, rows, step, r)
     }
 
     /** A road's centre line saved by osm_city.py --paths (driving direction for one-way roads), and its lane count. */
