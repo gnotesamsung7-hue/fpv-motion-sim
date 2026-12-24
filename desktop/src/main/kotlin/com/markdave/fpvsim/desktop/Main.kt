@@ -391,6 +391,11 @@ class App(private val smokeDir: String?) {
         level(Scenario.DEATH_STAR, DroneKind.XWING, true); scene.rateMode = RateMode.NORMAL
         frame(true, 100, 0.8f, -25f); frame(true, 60, 0.8f, 0f, 6f); shot("6_xwing_behind")
         showHelp = true; level(Scenario.HOLO_GAPS, DroneKind.NEO, false); frame(true, 60, 0.3f); shot("7_holo_help"); showHelp = false
+        run {   // HUD redraw + upload cost (done 20 times a second while flying)
+            repeat(5) { drawOverlay() }
+            val t0 = System.nanoTime(); repeat(20) { drawOverlay() }
+            println("TIME overlay %d us per redraw at %dx%d".format((System.nanoTime() - t0) / 20 / 1000, fbW, fbH))
+        }
         println("SMOKE OK")
     }
 }

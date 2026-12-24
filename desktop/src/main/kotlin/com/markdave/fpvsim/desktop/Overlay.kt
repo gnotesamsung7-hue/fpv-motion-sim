@@ -11,18 +11,23 @@ import java.awt.Font
 import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import java.awt.image.DataBufferInt
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.IntBuffer
 
 /**
  * Text, panels and the QR code, drawn with Java 2D into an image and laid over the 3D view as one texture.
  * Colours: near-black panels, cyan accent (#2DE2FF), holo green (#3DFFB0) for good news, as in the phone app.
  */
+private const val GL_BGRA = 0x80E1
+private const val GL_UNSIGNED_INT_8_8_8_8_REV = 0x8367
+
 class Overlay {
     var img = BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB); private set
     private var tex = 0; private var texW = 0; private var texH = 0
     private var program = 0; private var uTex = 0
-    private var buf: ByteBuffer = ByteBuffer.allocateDirect(4)
+    private var buf: IntBuffer = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).asIntBuffer()
     private var qr: BufferedImage? = null
 
     val cyan = Color(0x2D, 0xE2, 0xFF); val green = Color(0x3D, 0xFF, 0xB0); val white = Color(0xEE, 0xF2, 0xF6)
@@ -60,19 +65,19 @@ class Overlay {
 
     fun upload() {
         val w = img.width; val h = img.height
-        val px = IntArray(w * h); img.getRGB(0, 0, w, h, px, 0, w)
-        if (buf.capacity() < w * h * 4) buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
-        buf.clear()
-        for (p in px) { buf.put((p shr 16 and 255).toByte()); buf.put((p shr 8 and 255).toByte()); buf.put((p and 255).toByte()); buf.put((p ushr 24).toByte()) }
-        buf.flip()
+        // Hand the image's own ARGB ints to OpenGL as BGRA (no per-pixel loop, no new arrays: those caused
+        // garbage-collection hitches every few frames at full-screen size)
+        val px = (img.raster.dataBuffer as DataBufferInt).data
+        if (buf.capacity() < w * h) buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+        buf.clear(); buf.put(px, 0, w * h); buf.flip()
         if (tex == 0) { val ids = IntArray(1); GLES30.glGenTextures(1, ids, 0); tex = ids[0] }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
         if (texW != w || texH != h) {
-            GL11.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            GL11.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, buf)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             texW = w; texH = h
-        } else GL11.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        } else GL11.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, buf)
     }
 
     /** Lay the last uploaded picture over the screen. */

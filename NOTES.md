@@ -44,6 +44,9 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.9.1 (24 Dec 2026): Windows stutter fix
+- Mark: "windows stutters". Cause: the HUD overlay (redrawn 20 times a second) was copied pixel by pixel into a byte buffer through a new full-screen int array each time: ~15-20 ms and 8 MB of garbage per redraw at 1920x1080, so every third frame or so hitched, plus GC pauses. Now `Overlay.upload()` hands the BufferedImage's own int array to OpenGL as GL_BGRA / GL_UNSIGNED_INT_8_8_8_8_REV through a reused direct IntBuffer: ~0.8 ms, no allocation (measured with a JVM benchmark here). Smoke test prints `TIME overlay`.
+
 ## v2.9.0 (24 Dec 2026): QC park life, night time, branching trees (from Mark's walking-tour video)
 - **Trees rebuilt** (osm_city.py `tree()` + `tube()`): Mark asked for distinct branches and no blocky shapes. 5-sided tapered trunk to a low fork (0.28-0.34 h), three limbs as 3-sided tubes in two segments (steep, then out), each ending in its own canopy lump: 8-sided, puffy (height 0.52-0.62 of radius), wobbly ring. Everything smooth shaded (per-corner normals; `Mesh.tri(..., nrms=)`), lump edges tilted a touch up so undersides aren't black. ~94 triangles per tree; caps 380 park + 380 street (760 trees, 71k triangles).
 - **Time of day for Quezon City** (`Scenarios.qcTime`, pref `qcTime`, default Day): phone = the level button **Time: Day / Golden Hour / Night** (reuses tierBtn); laptop = **T**. Night uses CITY_NIGHT (NIGHT with fog 0.004 so the city stays visible).
