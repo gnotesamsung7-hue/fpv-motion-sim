@@ -44,6 +44,9 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.6.3 (24 Dec 2026): version + build on the icon
+- "ver.G" spot now shows the real version and build (e.g. v2.6.3 / BUILD 16; build = GitHub Actions run number = release tag build-N). `make_icon.py` (cairo, run by hand) writes gabriel_base.png + gabriel_plain.png; `stamp_icon.py VERSION BUILD` (Pillow only) adds the version/build and writes gabriel.png, icon-*.png, gabriel.ico. main.yml runs the stamp in desktop-test and windows before the Gradle build; the stamped icon-256.png also goes to the ci-shots branch. Committed icon files say BUILD dev.
+
 ## v2.6.2 (24 Dec 2026): icon lettering
 - Icon lettered GABRIEL / FPV / SIM / ver.G over the Neo (Orbitron Black/Bold, SIL OFL, TTFs + OFL-Orbitron.txt in desktop/icons; from the @fontsource/orbitron npm package). White with cyan outline and glow, soft dark shadow. 16/24/32 px icons leave the lettering off (unreadable that small); 48 px and up have it. Layout from Mark's sketch.
 

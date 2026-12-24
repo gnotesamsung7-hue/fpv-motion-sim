@@ -74,6 +74,15 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Put the version and build number on the icon
+        shell: bash
+        run: |
+          pip install -q pillow
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          python desktop/icons/stamp_icon.py "$V" "${{ github.run_number }}"
       - name: Virtual screen and software OpenGL for the test run
         run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0
       - name: Build the desktop app
@@ -87,7 +96,7 @@ jobs:
       - name: Put the screenshots on the ci-shots branch (for checking)
         if: always()
         run: |
-          mkdir -p /tmp/shots && cp smoke/*.png /tmp/shots/ 2>/dev/null || true
+          mkdir -p /tmp/shots && cp smoke/*.png desktop/icons/icon-256.png /tmp/shots/ 2>/dev/null || true
           git config user.name "github-actions"; git config user.email "actions@github.com"
           git checkout --orphan ci-shots && git rm -rfq . && cp /tmp/shots/*.png . && git add *.png
           git commit -qm "Desktop test screenshots ${{ github.sha }}" && git push -fq origin ci-shots
@@ -102,6 +111,15 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Put the version and build number on the icon
+        shell: bash
+        run: |
+          pip install -q pillow
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          python desktop/icons/stamp_icon.py "$V" "${{ github.run_number }}"
       - name: Build the desktop app
         shell: bash
         run: ./gradlew -p desktop installDist --stacktrace
