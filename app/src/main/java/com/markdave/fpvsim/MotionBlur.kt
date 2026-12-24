@@ -147,14 +147,14 @@ class MotionBlur {
      * Finish: blur onto the screen (framebuffer 0). [vp] is the camera matrix the view was drawn with,
      * (cx, cy, cz) the camera position, [shutter] the share of a frame's motion that is smeared (0.5 = film look).
      */
-    fun end(vp: FloatArray, cx: Float, cy: Float, cz: Float, shutter: Float) {
+    fun end(vp: FloatArray, cx: Float, cy: Float, cz: Float, shutter: Float, outW: Int = w, outH: Int = h) {
         if (msFbo != 0) {
             GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, msFbo)
             GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, outFbo)
             GLES30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT, GLES30.GL_NEAREST)
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, w, h)
+        GLES30.glViewport(0, 0, outW, outH)      // outW/outH: screen size when the view was drawn smaller (laptop)
         // A jump (reset, new level, teleport) must not smear the whole screen.
         val dx = cx - prevCam[0]; val dy = cy - prevCam[1]; val dz = cz - prevCam[2]
         if (!havePrev || dx * dx + dy * dy + dz * dz > 25f) System.arraycopy(vp, 0, prevVp, 0, 16)
@@ -172,6 +172,21 @@ class MotionBlur {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         System.arraycopy(vp, 0, prevVp, 0, 16)
         prevCam[0] = cx; prevCam[1] = cy; prevCam[2] = cz; havePrev = true
+    }
+
+    /** No blur: just put the picture (drawn at w x h) on the screen at outW x outH, smoothly scaled. Laptop only. */
+    fun endPlain(outW: Int, outH: Int) {
+        if (msFbo != 0) {
+            GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, msFbo)
+            GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, outFbo)
+            GLES30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, outFbo)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
+        GLES30.glBlitFramebuffer(0, 0, w, h, 0, 0, outW, outH, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, outW, outH)
+        havePrev = false
     }
 
     /** Forget the last frame (after a reset or level change), so the next frame starts sharp. */

@@ -19,8 +19,8 @@ android {
         applicationId = "com.markdave.fpvsim"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "2.9.1"
+        versionCode = 20
+        versionName = "2.9.2"
         buildConfigField("String", "DOWNLOAD_URL",
             "\"https://github.com/$repoOwner/$repoName/releases/latest/download/$repoName.apk\"")
         buildConfigField("String", "REPO_URL", "\"https://github.com/$repoOwner/$repoName\"")

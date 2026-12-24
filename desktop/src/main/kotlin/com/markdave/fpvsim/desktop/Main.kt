@@ -57,7 +57,6 @@ class App(private val smokeDir: String?) {
         if (!GLFW.glfwInit()) throw IllegalStateException("Could not start the window system")
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3); GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3)
         GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE); GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE)
-        GLFW.glfwWindowHint(GLFW.GLFW_SAMPLES, 4)
         if (smokeDir == null) GLFW.glfwWindowHint(GLFW.GLFW_MAXIMIZED, GLFW.GLFW_TRUE)
         window = GLFW.glfwCreateWindow(winW, winH, "Gabriel FPV Sim $version", 0L, 0L)
         if (window == 0L) throw IllegalStateException("Could not open a window with OpenGL 3.3. Update your graphics driver.")
@@ -143,7 +142,20 @@ class App(private val smokeDir: String?) {
             if (System.currentTimeMillis() - lastOverlay > 50) { drawOverlay(); lastOverlay = System.currentTimeMillis() }
             overlay.draw(fbW, fbH)
             GLFW.glfwSwapBuffers(window)
-            fpsN++; if (System.currentTimeMillis() - fpsT > 1000) { fps = fpsN; fpsN = 0; fpsT = System.currentTimeMillis() }
+            fpsN++; if (System.currentTimeMillis() - fpsT > 1000) { fps = fpsN; fpsN = 0; fpsT = System.currentTimeMillis(); autoResolution() }
+        }
+    }
+
+    /** Keep the game smooth: draw the 3D view smaller when the fps drops, sharper again when there's room. */
+    private var goodSeconds = 0
+    private fun autoResolution() {
+        val cap = minOf(1f, kotlin.math.sqrt(1920f * 1080f / (fbW.toFloat() * fbH)))   // never more than full HD worth of pixels
+        val s = scene.renderScale
+        when {
+            fps < 50 && s > 0.5f -> { scene.renderScale = maxOf(0.5f, s - 0.1f); goodSeconds = 0 }
+            fps >= 58 && s < cap -> { if (++goodSeconds >= 3) { scene.renderScale = minOf(cap, s + 0.05f); goodSeconds = 0 } }
+            s > cap -> scene.renderScale = cap
+            else -> goodSeconds = 0
         }
     }
 
@@ -226,12 +238,17 @@ class App(private val smokeDir: String?) {
 
     // ---------------------------------------------------------------- HUD and title text
     private fun drawOverlay() {
-        val g = overlay.begin(fbW, fbH)
-        val sc = (fbH / 900f).coerceIn(0.7f, 2f)
-        if (inTitle) titleText(g, sc) else hudText(g, sc)
-        if (showHelp) helpText(g, sc)
-        g.dispose()
-        overlay.upload()
+        // The HUD picture is at most 1600 px wide and stretched to the window: big screens don't cost more.
+        val realW = fbW; val realH = fbH; val k = minOf(1f, 1600f / fbW)
+        fbW = maxOf(1, (realW * k).toInt()); fbH = maxOf(1, (realH * k).toInt())
+        try {
+            val g = overlay.begin(fbW, fbH)
+            val sc = (fbH / 900f).coerceIn(0.7f, 2f)
+            if (inTitle) titleText(g, sc) else hudText(g, sc)
+            if (showHelp) helpText(g, sc)
+            g.dispose()
+            overlay.upload()
+        } finally { fbW = realW; fbH = realH }
     }
 
     private fun px(v: Float, s: Float) = (v * s).toInt()
@@ -288,7 +305,7 @@ class App(private val smokeDir: String?) {
         o.panel(g, px(16f, s), px(16f, s), px(430f, s), px(94f, s))
         o.text(g, "GABRIEL FPV SIM  v$version", px(30f, s), px(40f, s), o.cyan, o.font(px(13f, s).toFloat(), bold = true))
         o.text(g, scene.scenario.label, px(30f, s), px(66f, s), o.white, f18b)
-        o.text(g, "${scene.drone.label} · ${scene.rateMode.label} · ${if (scene.thirdPerson) "Behind" else "FPV"} · blur ${listOf("off", "normal", "strong")[scene.blurLevel]} · $fps fps",
+        o.text(g, "${scene.drone.label} · ${scene.rateMode.label} · ${if (scene.thirdPerson) "Behind" else "FPV"} · blur ${listOf("off", "normal", "strong")[scene.blurLevel]} · $fps fps · res ${(scene.renderScale * 100).toInt()}%",
             px(30f, s), px(92f, s), o.dim, f14)
         // bottom left: flight numbers
         val lines = ArrayList<Pair<String, Color>>()
@@ -384,6 +401,7 @@ class App(private val smokeDir: String?) {
         level(Scenario.CAR_CHASE, DroneKind.AVATA, true); println("TIME chase %d us/frame".format(frame(true, 180, 0.6f))); shot("3_chase")
         level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT
         frame(true, 80, 0.6f, -25f); println("TIME qc %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4_qc")
+        scene.renderScale = 0.6f; println("TIME qc at 60%% resolution %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4c_qc_res60"); scene.renderScale = 1f
         Scenarios.qcTime = ChaseTime.NIGHT; builtLevel = -1; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
         frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1

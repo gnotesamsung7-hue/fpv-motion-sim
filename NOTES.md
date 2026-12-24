@@ -44,6 +44,12 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.9.2 (24 Dec 2026): Windows still lagging -> draw smaller when needed
+- The 3D view is now always drawn into the MotionBlur off-screen target at `Scene.renderScale` x the window size and scaled up: `MotionBlur.end(..., outW, outH)` (blur on) or new `MotionBlur.endPlain(outW, outH)` (blur off: MSAA resolve + linear blit). Phone app unchanged (defaults).
+- `Main.autoResolution()` (once a second): fps < 50 -> scale -0.1 (min 50%); fps >= 58 for 3 s -> +0.05; never above full-HD worth of pixels (high-DPI / 4K laptops). HUD shows `res NN%`.
+- Motion blur starts Off on the laptop (B turns it on). Window has no MSAA of its own any more (the off-screen target has 4x).
+- HUD picture capped at 1600 px wide and stretched, so big screens don't cost more to redraw/upload.
+
 ## v2.9.1 (24 Dec 2026): Windows stutter fix
 - Mark: "windows stutters". Cause: the HUD overlay (redrawn 20 times a second) was copied pixel by pixel into a byte buffer through a new full-screen int array each time: ~15-20 ms and 8 MB of garbage per redraw at 1920x1080, so every third frame or so hitched, plus GC pauses. Now `Overlay.upload()` hands the BufferedImage's own int array to OpenGL as GL_BGRA / GL_UNSIGNED_INT_8_8_8_8_REV through a reused direct IntBuffer: ~0.8 ms, no allocation (measured with a JVM benchmark here). Smoke test prints `TIME overlay`.
 

@@ -50,7 +50,8 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
     var scenario = Scenario.GAPS; var tier = GapTier.MEDIUM
     var drone = DroneKind.AVATA; var thirdPerson = false
     var rateMode = RateMode.NORMAL
-    var blurLevel = 1                       // 0 off, 1 normal, 2 strong
+    var blurLevel = 0                       // 0 off, 1 normal, 2 strong (off by default: laptops without a gaming GPU)
+    var renderScale = 1f                    // the 3D view is drawn at this share of the window size, then scaled up (Main sets it from the fps)
     var data: SceneData? = null; private set
     var sceneTime = 0f; private set
     var gaps = 0; var streak = 0; var bestStreak = 0
@@ -333,11 +334,12 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         for (i in 0..3) GLES30.glEnableVertexAttribArray(i)
         val fog = sc.env.fog
         GLES30.glClearColor((fog shr 16 and 255) / 255f, (fog shr 8 and 255) / 255f, (fog and 255) / 255f, 1f)
-        val blurring = blurLevel > 0 && blur.begin(w, h)
-        if (!blurring) GLES30.glViewport(0, 0, w, h)
+        val sw = maxOf(1, (w * renderScale).toInt()); val sh = maxOf(1, (h * renderScale).toInt())
+        val offscreen = blur.begin(sw, sh)               // draw smaller, then scale up to the window (much less work for the GPU)
+        if (!offscreen) GLES30.glViewport(0, 0, w, h)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        renderView(sc, w, h, 75f, ex, ey, ez, f, ux, uy, uz, third)
-        if (blurring) blur.end(vp, ex, ey, ez, if (blurLevel >= 2) 1.0f else 0.5f)
+        renderView(sc, if (offscreen) sw else w, if (offscreen) sh else h, 75f, ex, ey, ez, f, ux, uy, uz, third)
+        if (offscreen) { if (blurLevel > 0) blur.end(vp, ex, ey, ez, if (blurLevel >= 2) 1.0f else 0.5f, w, h) else blur.endPlain(w, h) }
     }
 
     private fun chase(wx: Float, wy: Float, wz: Float, dt: Float) {
@@ -359,9 +361,12 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         for (i in 0..3) GLES30.glEnableVertexAttribArray(i)
         val fog = sc.env.fog
         GLES30.glClearColor((fog shr 16 and 255) / 255f, (fog shr 8 and 255) / 255f, (fog and 255) / 255f, 1f)
-        GLES30.glViewport(0, 0, w, h)
+        val sw = maxOf(1, (w * renderScale).toInt()); val sh = maxOf(1, (h * renderScale).toInt())
+        val offscreen = blur.begin(sw, sh)
+        if (!offscreen) GLES30.glViewport(0, 0, w, h)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        renderView(sc, w, h, 60f, ex, ey, ez, f, ux, uy, uz, false)
+        renderView(sc, if (offscreen) sw else w, if (offscreen) sh else h, 60f, ex, ey, ez, f, ux, uy, uz, false)
+        if (offscreen) blur.endPlain(w, h)
     }
 
     private fun setColor(loc: Int, c: Int) = GLES30.glUniform3f(loc, (c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f)
