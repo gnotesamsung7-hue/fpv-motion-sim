@@ -7,12 +7,14 @@ You fly through gaps, chase cars, and film practice shots at a wedding, a house,
 Two holo levels use the real 3D scans of the DJI Neo and DJI Avata.
 You can also fly the DJI Avata 360. Its 360° camera lets you look anywhere, during and after the flight.
 There is also a space level: the Death Star, with real-size ships flying around it.
+You can also play it on a Windows laptop, with your phone as the controller.
 
 ## What you need
 
 - An Android phone (Android 8 or newer).
 - A second Android phone to hold as the controller. This is the best way to fly.
 - Or: fly with the sticks on the screen. No second phone needed.
+- For the laptop version: a Windows 10 or 11 laptop on the same Wi-Fi as your phone.
 - For flying with a friend: both phones on the same Wi-Fi, or one phone's hotspot. A hotspot is one phone sharing its Wi-Fi with the other.
 
 ## Getting started
@@ -59,6 +61,69 @@ Hold the controller phone like a pistol grip:
 
 If it keeps saying "Searching…", tap **Type sim IP**.
 Type the number shown on the other phone under **Menu → Phone Controller**.
+
+## Play on a Windows laptop
+
+The laptop shows the big screen. Your phone is the controller, the same pistol grip as above.
+
+### Install it (once)
+
+1. On the laptop, open this link in the web browser:
+   `https://github.com/gnotesamsung7-hue/fpv-motion-sim/releases/latest/download/gabriel-fpv-sim-windows.zip`
+2. A zip file downloads. (A zip is a packed folder.)
+3. Right-click it and pick **Extract All**, then **Extract**.
+4. Open the new **Gabriel FPV Sim** folder.
+5. Double-click **Gabriel FPV Sim** (the file with the drone icon).
+6. Windows may show a blue box: "Windows protected your PC". Click **More info**, then **Run anyway**.
+7. Windows may ask about the firewall. Tick **Private networks** and click **Allow access**. The phone needs this to connect.
+8. The title screen opens with the Death Star turning in the middle.
+
+Nothing else needs to be installed. Everything is inside that folder.
+To update, download the zip again and replace the old folder.
+
+### Connect your phone
+
+1. Put the phone and the laptop on the same Wi-Fi.
+2. Open Gabriel FPV Sim on the laptop.
+3. On the phone, tap **Phone Controller**, then **This phone is the controller**.
+4. Wait a few seconds. On the laptop, **PHONE CONTROLLER** turns green and says **connected**.
+
+If the phone keeps saying "Searching…", tap **Type sim IP**.
+Type the number shown on the laptop after **Same Wi-Fi as this PC**.
+
+No phone yet? The laptop shows a QR code on the title screen. Scan it with the phone to get the app.
+
+### Pick a level and fly
+
+1. Press **↑** and **↓** to pick a level.
+2. Press **←** and **→** to pick your drone or ship.
+3. Press **Enter** to fly.
+4. Press **Esc** to go back to the title screen.
+
+### Fly with the keyboard
+
+You can also fly with the keyboard. Press **H** in flight to see this list.
+
+| Key | What it does |
+|---|---|
+| **W** / **S** | forward / back |
+| **↑** / **↓** | nose down / up |
+| **←** / **→** | turn left / right |
+| **A** / **D** | slide left / right |
+| **Space** / **Shift** | up / down |
+| **1** **2** **3** | Cine / Normal / Sport |
+| **V** | FPV or Behind view |
+| **C** | next drone or ship |
+| **Tab** / **Shift+Tab** | next / previous level |
+| **G** | gap size (Gaps level) |
+| **E** | ENGAGE on the Death Star |
+| **B** | motion blur |
+| **R** | reset position |
+| **F11** | full screen |
+
+### What the laptop version doesn't have yet
+
+Sounds, **Race Setup**, the 360° camera and **Reframe**, video recording, VR, Wi-Fi co-op and the sound studio are only in the phone app for now.
 
 ## Pick a level
 
@@ -316,6 +381,7 @@ Tap **Share link** to send it in a message.
 - Slow down before each tunnel window. Line up first, then push through.
 - Watch an **ENGAGE** run once to learn the line through the windows. Then fly it yourself.
 - Try the trench run in the **TIE fighter**. It just fits through the tunnel windows.
+- On the laptop, press **F11** for full screen. The phone controller feels best on a big screen.
 - To get into orbit, climb above the trench, face along it and hold the trigger until **Pe** and **Ap** are both above 0.
 
 ## If something goes wrong
@@ -335,9 +401,13 @@ Tap **Share link** to send it in a message.
 - If no car is ticked in **Race Setup**, all four cars run.
 - If you can't catch the ships on the Death Star, switch to **Sport**. In **Normal** they are faster than you.
 - If you lose the station in space, tap **Reset Position**.
+- If Windows won't open the laptop app, click **More info**, then **Run anyway**.
+- If the phone can't find the laptop, check both are on the same Wi-Fi. Then tap **Type sim IP** on the phone.
+- If it still can't connect, open **Windows Security → Firewall & network protection → Allow an app through firewall**. Tick **Private** for **Gabriel FPV Sim**.
+- If the laptop version feels slow, press **B** to turn motion blur off.
 
 ## Version
 
-Gabriel FPV Sim 2.5.0 – 24 December 2026
+Gabriel FPV Sim 2.6.0 – 24 December 2026 (phone and Windows)
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

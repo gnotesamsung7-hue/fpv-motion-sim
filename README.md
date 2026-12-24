@@ -3,6 +3,10 @@
 Low-poly FPV drone simulator for Android, flown with a **DJI RC Motion 3** over a USB OTG cable
 (or the on-screen touch sticks). Created by **Mark Dave**.
 
+**Windows laptop version:** download `gabriel-fpv-sim-windows.zip` from
+https://github.com/gnotesamsung7-hue/fpv-motion-sim/releases/latest/download/gabriel-fpv-sim-windows.zip ,
+extract it and run **Gabriel FPV Sim**. Your phone is the controller over Wi-Fi. Built by the same GitHub Actions run as the APK.
+
 **How to use the app: see the [User Guide](USER_GUIDE.md).** This README covers setup (GitHub, building, installing).
 
 Scenarios: Gap Practice (Wide / Med / Tight), Car Chase (drift circuit: pick the cars, 1-8 of them, Day / Golden Hour / Night), Quezon City: Memorial Circle (real map), Death Star (Practice, in space), Wedding, Real Estate one-take, Concert,
