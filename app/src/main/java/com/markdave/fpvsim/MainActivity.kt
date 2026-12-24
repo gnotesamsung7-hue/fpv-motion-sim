@@ -105,6 +105,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         prefs.getString("chaseCars", null)?.let { saved -> Scenarios.chaseCars = saved.split(",").filter { it in CarModels.NAMES } }
         Scenarios.chaseCount = prefs.getInt("chaseCount", 4)
         Scenarios.chaseTime = ChaseTime.values()[prefs.getInt("chaseTime", ChaseTime.GOLDEN.ordinal).coerceIn(0, 2)]
+        Scenarios.qcTime = ChaseTime.values()[prefs.getInt("qcTime", 0).coerceIn(0, 2)]
         renderer.thirdPerson = viewPref(renderer.requestedScenario)
         renderer.drone = dronePref(renderer.requestedScenario)
         renderer.cam360 = prefs.getBoolean("cam360", true)
@@ -631,6 +632,11 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
                 Scenarios.carsFast = !Scenarios.carsFast
                 prefs.edit().putBoolean("carsFast", Scenarios.carsFast).apply()
             }
+            Scenario.QC_CIRCLE -> {
+                Scenarios.qcTime = ChaseTime.values()[(Scenarios.qcTime.ordinal + 1) % 3]
+                prefs.edit().putInt("qcTime", Scenarios.qcTime.ordinal).apply()
+                renderer.rebuildScene = true
+            }
             else -> {}
         }
         updateTierButton()
@@ -641,6 +647,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         when (renderer.requestedScenario) {
             Scenario.GAPS -> { tierBtn.visibility = View.VISIBLE; tierBtn.text = "Gap: ${renderer.requestedTier.label}" }
             Scenario.CAR_CHASE -> { tierBtn.visibility = View.VISIBLE; tierBtn.text = if (Scenarios.carsFast) "Cars: Fast" else "Cars: Slow" }
+            Scenario.QC_CIRCLE -> { tierBtn.visibility = View.VISIBLE; tierBtn.text = "Time: ${Scenarios.qcTime.label}" }
             else -> tierBtn.visibility = View.GONE
         }
     }

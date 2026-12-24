@@ -178,6 +178,9 @@ class App(private val smokeDir: String?) {
         if (tapped(GLFW.GLFW_KEY_G) && scene.scenario == Scenario.GAPS) {
             scene.tier = GapTier.values()[(scene.tier.ordinal + 1) % 3]; builtLevel = -1; ensureLevel(); toast("Gaps: " + scene.tier.label, 0x2DE2FF)
         }
+        if (tapped(GLFW.GLFW_KEY_T) && scene.scenario == Scenario.QC_CIRCLE) {
+            Scenarios.qcTime = ChaseTime.values()[(Scenarios.qcTime.ordinal + 1) % 3]; builtLevel = -1; ensureLevel(); toast("Time: " + Scenarios.qcTime.label, 0x2DE2FF)
+        }
     }
 
     /** Phone controller when it is connected, otherwise the keyboard. */
@@ -333,7 +336,7 @@ class App(private val smokeDir: String?) {
             "FLY (keyboard)" to "", "W / S" to "forward / back", "↑ / ↓" to "nose down / up", "← / →" to "turn left / right",
             "A / D" to "slide left / right", "Space / Shift" to "up / down", "" to "",
             "1  2  3" to "Cine · Normal · Sport", "V" to "FPV / Behind view", "C" to "next drone or ship", "Tab / Shift+Tab" to "next / previous level",
-            "G" to "gap size (Gaps)", "E" to "ENGAGE (Death Star tunnel)", "B" to "motion blur", "R" to "reset position",
+            "G" to "gap size (Gaps)", "T" to "time of day (Quezon City)", "E" to "ENGAGE (Death Star tunnel)", "B" to "motion blur", "R" to "reset position",
             "F11" to "full screen", "Esc" to "menu", "H" to "hide this",
         )
         val w = px(520f, s); val h = px(40f + 26f * keys.size, s)
@@ -379,7 +382,10 @@ class App(private val smokeDir: String?) {
         println("TIME title %d us/frame".format(frame(false, 90))); shot("1_title")
         level(Scenario.GAPS, DroneKind.AVATA, false); println("TIME gaps %d us/frame".format(frame(true, 150, 0.4f))); shot("2_gaps")
         level(Scenario.CAR_CHASE, DroneKind.AVATA, true); println("TIME chase %d us/frame".format(frame(true, 180, 0.6f))); shot("3_chase")
-        level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT; println("TIME qc %d us/frame".format(frame(true, 180, 0.8f, 0f, 8f))); shot("4_qc")
+        level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT
+        frame(true, 80, 0.6f, -25f); println("TIME qc %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4_qc")
+        Scenarios.qcTime = ChaseTime.NIGHT; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
+        frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1
         frame(true, 120, 1f, -30f); println("TIME deathstar %d us/frame".format(frame(true, 60, 1f, 0f))); shot("5_trench_fpv")
         level(Scenario.DEATH_STAR, DroneKind.XWING, true); scene.rateMode = RateMode.NORMAL

@@ -116,6 +116,7 @@ You can also fly with the keyboard. Press **H** in flight to see this list.
 | **C** | next drone or ship |
 | **Tab** / **Shift+Tab** | next / previous level |
 | **G** | gap size (Gaps level) |
+| **T** | Day, Golden Hour or Night (Quezon City) |
 | **E** | ENGAGE on the Death Star |
 | **B** | motion blur |
 | **R** | reset position |
@@ -135,7 +136,7 @@ Tap the level name at the top of the flight screen. A list opens.
 - **Arena**: glowing racing gates and towers.
 - **Holo Gap Run (Neo)**: 30 glowing gates. Every 10 gates the openings get smaller.
 - **Holo Drift Chase (Avata)**: chase the sports car, Towner and Hijet, in neon, drifting around a track. Fly under the 5 bridges.
-- **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road and along Commonwealth, Quezon and North Avenue. Buildings have rows of windows, tall ones are glass, and big rain trees arch over the roads. Electric poles and power lines run along the main roads. Quezon City Hall stands just south of the circle. Buildings, roads, parks and trees come from OpenStreetMap.
+- **Quezon City: Memorial Circle**: fly around the real Quezon Memorial Circle and the streets around it. You start in front of the Quezon Memorial Shrine. Minivans and cars drive round Elliptical Road and along Commonwealth, Quezon and North Avenue. Buildings have rows of windows, tall ones are glass, and big rain trees arch over the roads. Electric poles and power lines run along the main roads. Quezon City Hall stands just south of the circle. Inside the circle there are lampposts, hedges, food stalls with coloured tarps, and the flagpole and statue on Liwasang Aurora. Fairy lights hang in the trees. Tap the **Time** button to switch between Day, Golden Hour and Night. Buildings, roads, parks and trees come from OpenStreetMap.
 - **Death Star (Practice)**: fly in space around a Death Star 1 km across. Ships fly loops around it at real size (see below).
 
 ## Fly the Death Star
@@ -379,6 +380,7 @@ Tap **Share link** to send it in a message.
 - Fly low down Commonwealth Avenue between the rows of trees. Chase a minivan heading out of the circle.
 - Fly under the rain trees on Elliptical Road. Watch for the power lines at about 9 m: they are solid.
 - Circle the ring on top of Quezon City Hall, then dive past the yellow walkways and the flagpoles.
+- In Quezon City, tap **Time** until it says **Night**. The lamps, fairy lights and heart arches light up, and so do the windows.
 - In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
 - On the Death Star, fly the trench just above the floor. Then pull up and join the Falcon's loop.
 - Slow down before each tunnel window. Line up first, then push through.
@@ -412,6 +414,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.8.0 – 24 December 2026 (phone and Windows)
+Gabriel FPV Sim 2.9.0 – 24 December 2026 (phone and Windows)
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

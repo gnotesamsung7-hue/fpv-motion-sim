@@ -87,6 +87,7 @@ class EngageSpot(
 private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
 private val CITY_DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0018f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)   // DAY with lighter haze: see across the city
 private val GOLDEN = SceneEnv(0x5D6FA8, 0xFFB476, 0xF2B07C, 0.0022f, floatArrayOf(-0.75f, 0.22f, -0.6f), 0xFFC488, 0x80687A)
+private val CITY_NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0040f, floatArrayOf(0.3f, 0.7f, 0.3f), 0x5866A0, 0x2E3050)   // NIGHT with thinner haze for the city
 private val NIGHT = SceneEnv(0x04060F, 0x1C1645, 0x110D28, 0.0120f, floatArrayOf(0.3f, 0.7f, 0.3f), 0x5866A0, 0x2E3050)
 private val NEON = SceneEnv(0x010208, 0x0B1235, 0x060A1C, 0.0100f, floatArrayOf(0.2f, 0.9f, 0.4f), 0x4A5A90, 0x262A48)
 /** GabrielFPV holo look: near-black green world, neon-green edges (same colors as the portfolio site). */
@@ -341,6 +342,7 @@ object Scenarios {
     @Volatile var chaseCars: List<String> = listOf("sportscar", "every", "towner", "hijet")
     @Volatile var chaseCount = 4
     @Volatile var chaseTime = ChaseTime.GOLDEN
+    @Volatile var qcTime = ChaseTime.DAY       // Quezon City: Day / Golden Hour / Night (lit windows and park lights)
 
     fun build(s: Scenario, tier: GapTier): SceneData = when (s) {
         Scenario.GAPS -> gapCourse(tier)
@@ -372,12 +374,15 @@ object Scenarios {
         CityModels.qcShrine?.let { CityModels.placed(it, -253.7f, 83.83f) }?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
         // Quezon City Hall, just past the map's south edge at its real spot (own model, already in level coordinates)
         CityModels.qcCityHall?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
+        // Inside the circle: lampposts, hedges, fairy lights, heart arches, food stalls, Liwasang Aurora flagpole and statue
+        CityModels.qcPark?.let { m.raw(it.mesh); k.colliders.addAll(it.colliders) }
         // Traffic on Elliptical Road (one-way, counter-clockwise): three Suzuki Every minivans, the sports car, Towner and Hijet
         city?.let { CityModels.path(it, "Elliptical Road") }?.let { (pts, _) -> traffic(k, pts) }
         // Traffic on the avenues: each one-way side of the dual roads, from the city file (osm_city.py --carriageways)
         if (city != null) for ((name, cars) in AVENUE_CARS) CityModels.path(city, name)?.let { (pts, lanes) -> avenueTraffic(k, pts, lanes, cars) }
         // Start on the path south of the Quezon Memorial Shrine, facing north toward it (QC sign in front)
-        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), CITY_DAY, drone = "avata")
+        val env = when (qcTime) { ChaseTime.DAY -> CITY_DAY; ChaseTime.GOLDEN -> GOLDEN; ChaseTime.NIGHT -> CITY_NIGHT }
+        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), env, drone = "avata")
     }
 
     /** Cars driving round a closed road from the city file, each in its own lane at a steady speed (same lane, same speed: no overtaking). */

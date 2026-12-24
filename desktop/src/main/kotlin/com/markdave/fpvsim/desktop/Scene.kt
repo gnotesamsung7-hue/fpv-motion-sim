@@ -98,7 +98,8 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
             vec3 n = normalize(vNor);
             if (!gl_FrontFacing) n = -n;
             vec3 base = vCol; float emit = vEmit; vec3 glow = vec3(0.0);
-            if (vEmit > 1.5) {
+            if (vEmit > 2.5) emit = uNight;          // night lights (emit 3): lanterns, fairy lights, glow after dark
+            else if (vEmit > 1.5) {
                 // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position
                 emit = 0.0;
                 if (abs(n.y) < 0.4) {
