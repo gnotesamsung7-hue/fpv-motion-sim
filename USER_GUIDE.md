@@ -408,6 +408,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.6.1 – 24 December 2026 (phone and Windows)
+Gabriel FPV Sim 2.6.2 – 24 December 2026 (phone and Windows)
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

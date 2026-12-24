@@ -1,4 +1,5 @@
-"""Gabriel FPV Sim icon: a top view of the DJI Neo (from the app's own Neo scan) in neon, on a hexagon badge with speed streaks.
+"""Gabriel FPV Sim icon: a top view of the DJI Neo (from the app's own Neo scan) in neon, on a hexagon badge with speed streaks,
+lettered GABRIEL / FPV / SIM / ver.G (sizes 32 px and below leave the lettering off).
 Run: python3 make_icon.py  ->  gabriel.png (1024), icon-{16..256}.png, gabriel.ico"""
 import math, cairocffi as cairo, os
 from PIL import Image
@@ -54,10 +55,25 @@ surf.write_to_png("/tmp/_neo_badge.png")
 base = Image.open("/tmp/_neo_badge.png").convert("RGBA"); mdl = Image.open("/tmp/_neo_model.png").convert("RGBA")
 a = mdl.split()[3]; glow = Image.new("RGBA", (S, S), (0x2D, 0xE2, 0xFF, 0))
 glow.putalpha(a.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.8)))
-base.alpha_composite(glow); base.alpha_composite(mdl); base.save(os.path.join(HERE, "gabriel.png"))
+base.alpha_composite(glow); base.alpha_composite(mdl)
+plain = base.copy()   # no lettering: used for the tiny sizes, where text can't be read
+# lettering over the drone (Orbitron, SIL Open Font License: OFL-Orbitron.txt)
+from PIL import ImageDraw, ImageFont
+def font(w, size): return ImageFont.truetype(os.path.join(HERE, f"Orbitron-{w}.ttf"), size)
+LINES = [("GABRIEL", font(900, 118), S / 2, 330), ("FPV", font(900, 290), S / 2, 575),
+         ("SIM", font(900, 118), S / 2, 790), ("ver.G", font(700, 54), 750, 722)]
+def draw_text(img, fill, stroke, sw):
+    d = ImageDraw.Draw(img)
+    for t, f, x, y in LINES: d.text((x, y), t, font=f, anchor="mm", fill=fill, stroke_width=sw, stroke_fill=stroke)
+shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0)); draw_text(shadow, (2, 6, 14, 160), (2, 6, 14, 160), 14)
+base.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10)))
+tglow = Image.new("RGBA", (S, S), (0, 0, 0, 0)); draw_text(tglow, (0x2D, 0xE2, 0xFF, 255), (0x2D, 0xE2, 0xFF, 255), 8)
+base.alpha_composite(tglow.filter(ImageFilter.GaussianBlur(14)))
+draw_text(base, (255, 255, 255, 255), (0x2D, 0xE2, 0xFF, 255), 5)
+base.save(os.path.join(HERE, "gabriel.png"))
 
-im = Image.open(os.path.join(HERE, "gabriel.png")).convert("RGBA")
 sizes = [16, 24, 32, 48, 64, 128, 256]
-for s in sizes: im.resize((s, s), Image.LANCZOS).save(os.path.join(HERE, f"icon-{s}.png"))
-im.resize((256, 256), Image.LANCZOS).save(os.path.join(HERE, "gabriel.ico"), sizes=[(s, s) for s in sizes])
+icons = [(base if s >= 48 else plain).resize((s, s), Image.LANCZOS) for s in sizes]
+for s, im in zip(sizes, icons): im.save(os.path.join(HERE, f"icon-{s}.png"))
+icons[-1].save(os.path.join(HERE, "gabriel.ico"), sizes=[(s, s) for s in sizes], append_images=icons[:-1])
 print("icon written")
