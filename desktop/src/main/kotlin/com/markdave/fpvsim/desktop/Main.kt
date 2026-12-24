@@ -384,7 +384,7 @@ class App(private val smokeDir: String?) {
         level(Scenario.CAR_CHASE, DroneKind.AVATA, true); println("TIME chase %d us/frame".format(frame(true, 180, 0.6f))); shot("3_chase")
         level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT
         frame(true, 80, 0.6f, -25f); println("TIME qc %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4_qc")
-        Scenarios.qcTime = ChaseTime.NIGHT; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
+        Scenarios.qcTime = ChaseTime.NIGHT; builtLevel = -1; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
         frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1
         frame(true, 120, 1f, -30f); println("TIME deathstar %d us/frame".format(frame(true, 60, 1f, 0f))); shot("5_trench_fpv")
