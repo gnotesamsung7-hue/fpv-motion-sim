@@ -21,6 +21,8 @@ object Fx {
     @Volatile var level = FULL
     @Volatile var volume = 0.7f
     @Volatile var muted = false
+    @Volatile var motionBlur = 1      // 0 off, 1 normal (film shutter), 2 strong
+    val shutter get() = if (motionBlur >= 2) 1.0f else 0.5f
 
     /** Phone set to "remove animations" -> start in Lite (no flicker, no auto-rotate). */
     fun reduceMotion(ctx: Context) =
@@ -31,11 +33,12 @@ object Fx {
         level = p.getInt("fx", if (reduceMotion(ctx)) LITE else FULL)
         volume = p.getFloat("volume", 0.7f)
         muted = p.getBoolean("muted", false)
+        motionBlur = p.getInt("motionBlur", if (reduceMotion(ctx)) 0 else 1)
     }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
-            .putInt("fx", level).putFloat("volume", volume).putBoolean("muted", muted).apply()
+            .putInt("fx", level).putFloat("volume", volume).putBoolean("muted", muted).putInt("motionBlur", motionBlur).apply()
     }
 }
 

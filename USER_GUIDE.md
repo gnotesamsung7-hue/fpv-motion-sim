@@ -94,6 +94,25 @@ To keep up with them, use **Sport**. The **CAR** number shows how far you are fr
 There is no ground here. You float until you push the trigger. The station surface is solid.
 You can fly down into the trench and into the big dish.
 
+### Fly the trench
+
+The trench is the deep groove around the Death Star's middle. It goes all the way round.
+
+1. Drop into the trench. The trench floor is on the side facing the station's middle.
+2. Turn gently to follow it round. A full lap at 70 km/h takes about 2½ minutes.
+3. The tunnel mouth is in the trench floor, on the side where you started.
+
+### Let the drone fly in (ENGAGE)
+
+When you get within about 80 m of the tunnel mouth, an **ENGAGE** button appears at the bottom of the screen.
+
+1. Tap **ENGAGE**. The drone flies itself into the tunnel.
+2. It goes through all 3 windows, round the core and through the **Reactor core** gate.
+3. It stops just past the gate. You have control again.
+
+Tap **TAKE CONTROL** at any time to fly yourself. The drone keeps its speed and direction.
+Gates the drone passes on its own don't count. Fly it yourself to score them.
+
 ## Set up the race (Car Chase)
 
 In **Car Chase**, tap **Race Setup** at the top.
@@ -242,10 +261,12 @@ Tap **Settings** on the menu.
   - **Full** has the start animation, glows and a spinning hologram.
   - **Lite** keeps things still. No flicker and no auto-spin.
   - **Off** is plain. No start animation.
+- **Motion blur**: **Off**, **Normal** or **Strong**. Fast flying and quick turns get smooth streaks, like a film camera. Your recorded videos get them too.
 - **Sound volume**: slide left for quieter.
 - **Mute all sounds**: tick it for silence.
 
-If your phone is set to remove animations, the app starts in **Lite**.
+If your phone is set to remove animations, the app starts in **Lite** with **Motion blur** off.
+Motion blur is always off in goggles (VR) mode.
 
 ## Share the app
 
@@ -266,6 +287,7 @@ Tap **Share link** to send it in a message.
 - In **Reframe**, look back at the cars or the crowd. Then turn slowly to the front.
 - On the Death Star, fly the trench just above the floor. Then pull up and join the Falcon's loop.
 - Slow down before each tunnel window. Line up first, then push through.
+- Watch an **ENGAGE** run once to learn the line through the windows. Then fly it yourself.
 
 ## If something goes wrong
 
@@ -276,7 +298,7 @@ Tap **Share link** to send it in a message.
 - If there is no sound, open **Settings** and untick **Mute all sounds**. Check the volume slider too.
 - If the microphone won't record, allow the microphone in the phone's settings for this app.
 - If the drone drifts on its own, hold the controller phone still and tap **Zero / Level**.
-- If the screen feels slow, open **Settings** and choose **Lite** or **Off**.
+- If the screen feels slow, open **Settings** and set **Motion blur** to **Off**. Then try **Effects: Lite** or **Off**.
 - If you can't skip the start animation, tap the screen once and wait one second.
 - If dragging does not move the camera, check you picked **Avata 360** and **Cam: 360°**.
 - If **Reframe** says to fly first, fly at least one second in **360°** mode.
@@ -287,6 +309,6 @@ Tap **Share link** to send it in a message.
 
 ## Version
 
-Gabriel FPV Sim 2.3.0 – 24 December 2026
+Gabriel FPV Sim 2.4.0 – 24 December 2026
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

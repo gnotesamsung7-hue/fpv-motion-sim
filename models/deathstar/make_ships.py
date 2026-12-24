@@ -67,6 +67,7 @@ for key, (fname, rot, length, rule, budget) in SHIPS.items():
         bpy.ops.object.modifier_apply(modifier="dec")
     bm = bmesh.new(); bm.from_mesh(o.data); bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS'); bm.to_mesh(o.data); bm.free()
+    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(40))   # smooth curves, crisp edges (no blocky facets)
     me = o.data
     lo = Vector([min(v.co[i] for v in me.vertices) for i in range(3)])
     hi = Vector([max(v.co[i] for v in me.vertices) for i in range(3)])
@@ -74,8 +75,8 @@ for key, (fname, rot, length, rule, budget) in SHIPS.items():
     verts = []
     for p in me.polygons:
         col, emit = rule(p.center, p.normal, (lo, hi))
-        nrm = to_app(p.normal)
         for li, vi in zip(p.loop_indices, p.vertices):
+            nrm = to_app(me.corner_normals[li].vector)
             ca.data[li].color = (col[0] / 255, col[1] / 255, col[2] / 255, 1)
             verts.append(struct.pack("<3f3b3BBB", *to_app(me.vertices[vi].co),
                                      *(max(-127, min(127, round(q * 127))) for q in nrm), *col, emit, 0))

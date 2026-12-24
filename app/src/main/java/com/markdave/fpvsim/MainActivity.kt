@@ -49,6 +49,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
     private lateinit var title: View
     private lateinit var bar: View
     private lateinit var exitVr: Button
+    private lateinit var engageBtn: Button
     private lateinit var usbBtn: Button
     private lateinit var tierBtn: Button
     private lateinit var rateBtn: Button
@@ -129,6 +130,13 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
 
         tuner = ByteTunerPanel(this, usb, byteMap).apply { visibility = View.GONE }
         root.addView(tuner, FrameLayout.LayoutParams((380 * dp).toInt(), -1, Gravity.START).apply { topMargin = (48 * dp).toInt() })
+
+        // ENGAGE: appears near the Death Star tunnel; tap to let the drone fly itself in, tap again to take over
+        engageBtn = button("ENGAGE") { renderer.engageRequested = true }.apply {
+            visibility = View.GONE; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFF2DE2FF.toInt())
+            setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (12 * dp).toInt())
+        }
+        root.addView(engageBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (90 * dp).toInt() })
 
         exitVr = button("Exit VR") { setVr(false) }.apply { visibility = View.GONE }
         root.addView(exitVr, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
@@ -483,6 +491,13 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         col.addView(TextView(this).apply {
             text = "Lite: no flicker or auto-spin. Off: plain look, no start animation."; textSize = 12f; setTextColor(Palette.subText)
         })
+        col.addView(label("Motion blur"))
+        col.addView(group(listOf("Off", "Normal", "Strong"), Fx.motionBlur.coerceIn(0, 2)) { i ->
+            Fx.motionBlur = i; Fx.save(this)
+        })
+        col.addView(TextView(this).apply {
+            text = "Smooth streaks when you fly fast or turn, like a film camera. Off if the screen feels slow."; textSize = 12f; setTextColor(Palette.subText)
+        })
         col.addView(label("Sound volume"))
         col.addView(android.widget.SeekBar(this).apply {
             max = 100; progress = (Fx.volume * 100).toInt()
@@ -672,6 +687,9 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             val active = ControllerState.usbActive
             hud.touchEnabled = !active && !RemoteInput.active && !renderer.reframe
             hud.creditText = if (renderer.requestedScenario == Scenario.QC_CIRCLE) "Map data © OpenStreetMap contributors" else ""
+            val es = if (renderer.titleMode) 0 else renderer.engageState
+            engageBtn.visibility = if (es == 0) View.GONE else View.VISIBLE
+            engageBtn.text = if (es == 2) "TAKE CONTROL" else "ENGAGE"
             val d = renderer.drone
             hud.droneText = d.label.uppercase() + when {
                 d != DroneKind.AVATA360 -> ""

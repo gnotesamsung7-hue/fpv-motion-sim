@@ -177,6 +177,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private var lastNs = 0L
     private var fpsCount = 0; private var fpsStart = 0L
     private val recorder = FlightRecorder(context)
+    private val screenBlur = MotionBlur()     // camera motion blur for the screen and for recorded video
+    private val recBlur = MotionBlur()
 
     // ---------------------------------------------------------------- shaders
     private val vs = """#version 300 es
@@ -278,6 +280,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             flatRing(0.395f, 0.42f, 0xFFFFFF, -1.7f); flatRing(1.12f, 1.15f, 0x8C8C8C, -1.7f); flatRing(1.87f, 1.9f, 0x4D4D4D, -1.7f)
         }.toArray())
         shadowRing = GpuMesh(LowPolyMeshBuilder().apply { flatRing(0.22f, 0.29f, 0x3DFFB0) }.toArray())
+        screenBlur.reset(); recBlur.reset()
         lastNs = 0L
     }
 
@@ -298,6 +301,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         dynMeshes.forEach { it.release() }; dynMeshes.clear()
         dynLines.forEach { it?.release() }; dynLines.clear()
         solidMesh = GpuMesh(data.solid)
+        screenBlur.forget(); recBlur.forget()
         glowMesh = GpuMesh(data.glow)
         skyMesh = GpuMesh(buildSky(data.env))
         data.dynamics.forEach { d ->
@@ -392,6 +396,8 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
         if (resetRequested) {
             resetRequested = false
+            screenBlur.forget(); recBlur.forget()
+            auto = null
             physics.reset(sc.spawn[0], sc.spawn[1], sc.spawn[2], sc.spawn[3])
             sc.gaps.forEach { it.inside = false }
             flightLog.clear(); flightSeconds = 0f
@@ -403,7 +409,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val usb = !phone && ControllerState.usbActive
         val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
         physics.ceiling = sc.ceiling; physics.shell = sc.shell
-        physics.step(
+        if (!autoStep(sc, dt)) physics.step(
             dt, thr,
             if (phone) RemoteInput.pitchDeg else if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
             if (phone) RemoteInput.rollDeg else if (usb) ControllerState.rollDeg else TouchInput.rollDeg,
@@ -455,6 +461,59 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     }
 
     private val fwd = FloatArray(3)
+
+    // ---------------------------------------------------------------- ENGAGE autopilot (Death Star tunnel)
+    @Volatile var engageRequested = false     // ENGAGE / TAKE CONTROL tapped
+    @Volatile var engageState = 0             // 0 nothing, 1 near the tunnel (ENGAGE shown), 2 flying itself
+    private var auto: AutoPilot? = null
+    private var autoDist = 0f; private var autoSpeed = 0f; private var autoSlow = false
+    private val autoOut = FloatArray(6)
+
+    private fun wrapPi(a: Float): Float { var v = a; while (v > PIf) v -= 2 * PIf; while (v < -PIf) v += 2 * PIf; return v }
+
+    /** Runs the autopilot for this frame; true = it moved the drone (skip normal flight). */
+    private fun autoStep(sc: SceneData, dt: Float): Boolean {
+        val e = sc.engage
+        if (e == null || reframe) { auto = null; engageState = 0; engageRequested = false; return false }
+        if (auto == null) {
+            val dx = physics.x - e.x; val dy = physics.y - e.y; val dz = physics.z - e.z
+            val near = physics.x > e.outsideX && dx * dx + dy * dy + dz * dz < e.radius * e.radius
+            engageState = if (near) 1 else 0
+            if (!engageRequested) return false
+            engageRequested = false
+            if (!near) return false
+            val pts = ArrayList<FloatArray>()
+            pts.add(floatArrayOf(physics.x, physics.y, physics.z))
+            val f = FloatArray(3); physics.forward(f)
+            val t = e.path[0]
+            if (f[0] * (t[0] - physics.x) + f[1] * (t[1] - physics.y) + f[2] * (t[2] - physics.z) > 0f)
+                pts.add(floatArrayOf(physics.x + f[0] * 12f, physics.y + f[1] * 12f, physics.z + f[2] * 12f))   // keep your momentum
+            if (e.needsApproach(physics.x, physics.y, physics.z)) pts.add(e.approach)
+            pts.addAll(e.path)
+            auto = AutoPilot(pts); autoDist = 0f; autoSpeed = max(physics.speed, 5f); autoSlow = false
+        } else if (engageRequested) {
+            engageRequested = false
+            auto = null; engageState = 0          // TAKE CONTROL: keep the speed and direction you had
+            sc.gaps.forEach { it.inside = false }
+            return false
+        }
+        val ap = auto ?: return false
+        engageState = 2
+        if (autoOut[0] < e.slowX && autoDist > 0f) autoSlow = true
+        val target = if (autoSlow) e.slow else e.fast
+        autoSpeed += (target - autoSpeed).coerceIn(-6f * dt, 6f * dt)
+        autoDist += autoSpeed * dt
+        ap.at(autoDist, autoOut)
+        val yaw = physics.yaw + wrapPi(AutoPilot.yawOf(autoOut[3], autoOut[5]) - physics.yaw)
+        val turn = if (dt > 0f) (yaw - physics.yaw) / dt else 0f
+        val roll = physics.camRoll + ((turn * 0.35f).coerceIn(-0.6f, 0.6f) - physics.camRoll) * min(1f, dt * 4f)
+        val done = autoDist >= ap.length
+        val v = if (done) 0f else autoSpeed
+        physics.follow(autoOut[0], autoOut[1], autoOut[2], yaw, AutoPilot.pitchOf(autoOut[4]), if (done) 0f else roll,
+            autoOut[3] * v, autoOut[4] * v, autoOut[5] * v)
+        if (done) { auto = null; engageState = 0; sc.gaps.forEach { it.inside = false } }
+        return true
+    }
 
     /** Camera for this frame's pose (FPV, 360 look-around, or behind), then the 3D view, VR halves and recording. */
     private fun drawFlight(sc: SceneData, dt: Float) {
@@ -514,16 +573,21 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
                 renderView(sc, half, viewH, 90f, ex + rx * off, ey, ez + rz * off, f, ux, uy, uz, third)
             }
         } else {
-            GLES30.glViewport(0, 0, viewW, viewH)
+            // Motion blur (Settings): draw off-screen, then smear along the motion. Not in goggles: blur in VR is uncomfortable.
+            val blur = Fx.motionBlur > 0 && screenBlur.begin(viewW, viewH)
+            if (!blur) GLES30.glViewport(0, 0, viewW, viewH)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
             renderView(sc, viewW, viewH, fovNow, ex, ey, ez, f, ux, uy, uz, third)
+            if (blur) screenBlur.end(vp, ex, ey, ez, Fx.shutter)
         }
 
         if (recorder.isRecording) {
             recorder.drawFrame { w, h ->
-                GLES30.glViewport(0, 0, w, h)
+                val blur = Fx.motionBlur > 0 && recBlur.begin(w, h)
+                if (!blur) GLES30.glViewport(0, 0, w, h)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
                 renderView(sc, w, h, fovNow, ex, ey, ez, f, ux, uy, uz, third)
+                if (blur) recBlur.end(vp, ex, ey, ez, Fx.shutter)
             }
             GLES30.glViewport(0, 0, viewW, viewH)
         }

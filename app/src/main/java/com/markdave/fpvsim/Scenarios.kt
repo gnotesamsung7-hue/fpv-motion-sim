@@ -67,7 +67,19 @@ class SceneData(
     var ceiling = 120f                  // physics ceiling (m)
     var far = 700f                      // camera far plane (m)
     var shell: StationShell? = null     // round station surface collider (Death Star)
+    var engage: EngageSpot? = null      // where the ENGAGE autopilot can take over (Death Star tunnel)
 }
+
+/**
+ * ENGAGE autopilot spot: within [radius] of (x, y, z), and outside ([outsideX] or more), the pilot can hand over;
+ * the drone then flies [path]. [approach] is added first when [needsApproach] says the drone is not lined up yet.
+ * Speed: [fast] m/s until x drops below [slowX], then [slow] m/s.
+ */
+class EngageSpot(
+    val x: Float, val y: Float, val z: Float, val radius: Float, val outsideX: Float,
+    val approach: FloatArray, val path: List<FloatArray>, val slowX: Float, val fast: Float, val slow: Float,
+    val needsApproach: (Float, Float, Float) -> Boolean,
+)
 
 private val DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0045f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)
 private val CITY_DAY = SceneEnv(0x4F97DD, 0xCFE6F2, 0xCFE6F2, 0.0018f, floatArrayOf(0.45f, 0.8f, 0.35f), 0xFFF2DC, 0x7A8AA6)   // DAY with lighter haze: see across the city
@@ -407,12 +419,20 @@ object Scenarios {
         squareGate(k, 0f, 0f, 560f, 0, 30f, "Orbit South")
         squareGate(k, 0f, 560f, 0f, 0, 30f, "North Pole")
         val ships = shipLoops(k)
-        // Start 130 m east of the tunnel mouth, facing west toward it
+        // Start 130 m east of the tunnel mouth, facing west toward it. Near the mouth, ENGAGE flies you in.
         val sc = k.finish(Scenario.DEATH_STAR, floatArrayOf(640f, 0f, 0f, -PIf / 2), SPACE, drone = "avata", targets = ships)
         sc.ceiling = 3000f; sc.far = 3200f
         CityModels.deathStarR?.let {
             sc.shell = StationShell(0f, 0f, 0f, it, Aabb(DS_HALL, -DS_TH, -DS_TW, DS_MOUTH + 2f, DS_TH, DS_TW))
         }
+        // Autopilot route: hop over the mouth, dive in, through the three baffle windows, round the core,
+        // through the Reactor core gate, stop just past it facing west
+        sc.engage = EngageSpot(495f, -2f, 0f, 80f, 470f, floatArrayOf(530f, -2f, 0f), listOf(
+            floatArrayOf(505f, -3f, 0f), floatArrayOf(478f, -3f, -2f), floatArrayOf(440f, -4f, -7f), floatArrayOf(400f, -4f, -8f),
+            floatArrayOf(350f, 0f, 0f), floatArrayOf(300f, 4f, 7f), floatArrayOf(250f, 0f, 3f), floatArrayOf(200f, -5f, 0f),
+            floatArrayOf(140f, -1f, 0f), floatArrayOf(84f, 0f, 0f), floatArrayOf(50f, 0f, 30f), floatArrayOf(10f, 0f, 42f),
+            floatArrayOf(-28f, 0f, 22f), floatArrayOf(-42f, 0f, 4f), floatArrayOf(-50f, 0f, 0f), floatArrayOf(-64f, 0f, 0f),
+        ), 480f, 16f, 9f) { px, py, pz -> !(sqrt(px * px + py * py + pz * pz) < 497f && abs(py + 2f) < 7.5f) }   // in the trench: already lined up
         return sc
     }
 
@@ -470,15 +490,16 @@ object Scenarios {
         val c0 = 476f
         k.solidMM(c0, DS_TH, -DS_TW - 8f, x1, DS_TH + 8f, DS_TW + 8f, 0x5A6068)
         k.solidMM(c0, -DS_TH - 8f, -DS_TW - 8f, x1, -DS_TH, DS_TW + 8f, 0x5A6068)
-        k.solidMM(c0, -DS_TH, -DS_TW - 8f, x1, DS_TH, -DS_TW, 0x5A6068)
-        k.solidMM(c0, -DS_TH, DS_TW, x1, DS_TH, DS_TW + 8f, 0x5A6068)
+        for (zs in floatArrayOf(-1f, 1f)) for ((ya, yb) in listOf(-DS_TH to -9f, 9f to DS_TH)) {   // side posts stop at the trench walls:
+            k.solidMM(c0, ya, zs * DS_TW, x1, yb, zs * (DS_TW + 8f), 0x5A6068)                     // the trench stays open all the way round
+        }
         m.boxMinMax(x1 - 0.1f, DS_TH, -DS_TW - 0.6f, x1 + 0.05f, DS_TH + 0.6f, DS_TW + 0.6f, lite, 1f)
         m.boxMinMax(x1 - 0.1f, -DS_TH - 0.6f, -DS_TW - 0.6f, x1 + 0.05f, -DS_TH, DS_TW + 0.6f, lite, 1f)
         k.solidMM(x0, -DS_TH - 3f, -DS_TW - 3f, c0, -DS_TH, DS_TW + 3f, floor)
         k.solidMM(x0, DS_TH, -DS_TW - 3f, c0, DS_TH + 3f, DS_TW + 3f, roof)
         k.solidMM(x0, -DS_TH, -DS_TW - 3f, c0, DS_TH, -DS_TW, wall)
         k.solidMM(x0, -DS_TH, DS_TW, c0, DS_TH, DS_TW + 3f, wall)
-        k.gap(x1 - 6f, -DS_TH, -DS_TW, x1 + 1f, DS_TH, DS_TW, "Tunnel entrance", 0)
+        k.gap(468f, -DS_TH, -DS_TW, 476f, DS_TH, DS_TW, "Tunnel entrance", 0)   // in the mouth itself (trench floor level)
         // Light ribs every 25 m and a dashed amber centre line
         var x = x0 + 10f
         while (x < x1 - 4f) {

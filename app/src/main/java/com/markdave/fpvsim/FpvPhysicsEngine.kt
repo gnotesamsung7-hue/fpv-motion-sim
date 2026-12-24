@@ -193,6 +193,14 @@ class FpvPhysicsEngine {
         updateGaps(px, py, pz, gaps, events)
     }
 
+    /** Autopilot: put the drone on its path (no collisions, no gate scoring); controls start fresh after. */
+    fun follow(px: Float, py: Float, pz: Float, pYaw: Float, pitch: Float, roll: Float, pvx: Float, pvy: Float, pvz: Float) {
+        x = px; y = py; z = pz; yaw = pYaw; camPitch = pitch; camRoll = roll
+        vx = pvx; vy = pvy; vz = pvz
+        sThr = 0f; sPitch = 0f; sRoll = 0f; sJx = 0f; sJy = 0f
+        nearestObstacle = 99f
+    }
+
     private fun clip(events: FlightEvents) {
         if (simTime - lastClipTime > 0.35f) {
             clipCount++
