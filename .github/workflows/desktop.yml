@@ -5,6 +5,9 @@ on:
     branches: [ windows-app ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   desktop-test:
     runs-on: ubuntu-latest
@@ -25,11 +28,13 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: xvfb-run -a -s "-screen 0 1280x720x24" desktop/build/install/fpvsim-desktop/bin/fpvsim-desktop --smoke smoke
-      - uses: actions/upload-artifact@v4
+      - name: Put the screenshots on the ci-shots branch (for checking)
         if: always()
-        with:
-          name: desktop-screenshots
-          path: smoke
+        run: |
+          mkdir -p /tmp/shots && cp smoke/*.png /tmp/shots/ 2>/dev/null || true
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git checkout --orphan ci-shots && git rm -rfq . && cp /tmp/shots/*.png . && git add *.png
+          git commit -qm "Desktop test screenshots ${{ github.sha }}" && git push -fq origin ci-shots
 
   windows:
     needs: desktop-test
