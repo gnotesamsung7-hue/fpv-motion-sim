@@ -416,7 +416,9 @@ class App(private val smokeDir: String?) {
         scene.renderScale = 0.6f; println("TIME qc at 60%% resolution %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4c_qc_res60"); scene.renderScale = 1f
         builtLevel = -1; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
         Scenarios.qcTime = ChaseTime.NIGHT; scene.refreshEnv()          // time of day without rebuilding the level
-        frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY; scene.refreshEnv()
+        frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night")
+        scene.lodDistance = 1e9f; scene.draw(fbW, fbH, 0f); drawOverlay(); overlay.draw(fbW, fbH); shot("4d_qc_night_all_near_trees")   // far-tree check
+        scene.lodDistance = WorldTiles.LOD_DIST; Scenarios.qcTime = ChaseTime.DAY; scene.refreshEnv()
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1
         frame(true, 120, 1f, -30f); println("TIME deathstar %d us/frame".format(frame(true, 60, 1f, 0f))); shot("5_trench_fpv")
         level(Scenario.DEATH_STAR, DroneKind.XWING, true); scene.rateMode = RateMode.NORMAL

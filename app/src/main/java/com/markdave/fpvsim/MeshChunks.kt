@@ -127,6 +127,7 @@ class WorldTiles {
     private var lodOrder = IntArray(0); private var lodDist = FloatArray(0); private var ln = 0
 
     val hasWalls get() = tiles.any { it.walls != null }
+    var lodDist = LOD_DIST                   // the smoke test sets it huge to compare against all-near trees
 
     fun build(solid: FloatArray, lodNear: FloatArray, lodFar: FloatArray, nearTris: Int = 0, farTris: Int = 0) {
         release()
@@ -166,7 +167,7 @@ class WorldTiles {
         for (i in lods.indices) {
             val t = lods[i]; if (!fr.box(t.box)) continue
             val d = gap(t.box, ex, ey, ez)
-            if (t.useFar && d < LOD_DIST - 10f) t.useFar = false else if (!t.useFar && d > LOD_DIST + 10f) t.useFar = true
+            if (t.useFar && d < lodDist - 10f) t.useFar = false else if (!t.useFar && d > lodDist + 10f) t.useFar = true
             insert(lodOrder, lodDist, ln++, i, d)
         }
     }
