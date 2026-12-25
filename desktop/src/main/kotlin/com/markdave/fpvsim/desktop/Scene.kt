@@ -9,10 +9,15 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** One vertex buffer of flat-shaded triangles (10 floats per vertex), same layout as the phone app. */
+/**
+ * One vertex buffer of triangles (same as the phone app's GpuMesh). Built from 10 floats per vertex (LowPolyMeshBuilder), stored on the graphics
+ * chip in 20 bytes: position (3 floats), normal (3 signed bytes), colour (3 bytes) and emit (1 byte, x60, so
+ * 0.1 ... 3 stay exact). Half the memory and bandwidth of the old 40-byte layout; colours were 8-bit already.
+ */
 class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
     val count = data.size / LowPolyMeshBuilder.FLOATS_PER_VERTEX
     private val vbo = IntArray(1)
@@ -21,21 +26,47 @@ class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
         if (count > 0) {
             GLES30.glGenBuffers(1, vbo, 0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-            val fb = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            fb.put(data).position(0)
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, fb, GLES30.GL_STATIC_DRAW)
+            val bb = pack(data, count)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * STRIDE, bb, GLES30.GL_STATIC_DRAW)
         }
     }
 
     fun draw() {
         if (count == 0) return
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-        val stride = LowPolyMeshBuilder.FLOATS_PER_VERTEX * 4
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 24)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 36)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, STRIDE, 0)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_BYTE, true, STRIDE, 12)
+        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_UNSIGNED_BYTE, true, STRIDE, 16)
+        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_UNSIGNED_BYTE, false, STRIDE, 19)   // shader divides by 60
         GLES30.glDrawArrays(mode, 0, count)
+        FramePerf.verts += count; FramePerf.draws++
+    }
+
+    companion object {
+        const val STRIDE = 20
+        private var staging: ByteBuffer? = null           // one reusable upload buffer (freed after a scene is built)
+
+        private fun pack(d: FloatArray, n: Int): ByteBuffer {
+            val need = n * STRIDE
+            var bb = staging
+            if (bb == null || bb.capacity() < need) { bb = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder()); staging = bb }
+            bb!!.clear()
+            fun sb(v: Float) = (v * 127f).roundToInt().coerceIn(-127, 127).toByte()
+            fun ub(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
+            var o = 0
+            for (i in 0 until n) {
+                bb.putFloat(d[o]); bb.putFloat(d[o + 1]); bb.putFloat(d[o + 2])
+                bb.put(sb(d[o + 3])); bb.put(sb(d[o + 4])); bb.put(sb(d[o + 5])); bb.put(0)
+                bb.put(ub(d[o + 6])); bb.put(ub(d[o + 7])); bb.put(ub(d[o + 8]))
+                bb.put((d[o + 9] * 60f).roundToInt().coerceIn(0, 255).toByte())
+                o += LowPolyMeshBuilder.FLOATS_PER_VERTEX
+            }
+            bb.flip()
+            return bb
+        }
+
+        /** Let the upload buffer go (call after building a scene, so its memory isn't kept). */
+        fun freeStaging() { staging = null }
     }
 
     fun release() { if (count > 0) GLES30.glDeleteBuffers(1, vbo, 0) }
@@ -85,7 +116,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
             vec4 w = uModel * vec4(aPos, 1.0);
             vWorld = w.xyz;
             vNor = mat3(uModel) * aNor;
-            vCol = aCol; vEmit = aEmit;
+            vCol = aCol; vEmit = aEmit / 60.0;   // emit is stored as a byte x60 (GpuMesh)
             gl_Position = uMVP * vec4(aPos, 1.0);
         }"""
     private val fs = """#version 300 es
@@ -158,10 +189,19 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         solidMesh?.release(); glowMesh?.release(); skyMesh?.release()
         dynMeshes.forEach { it.release() }; dynMeshes.clear(); dynLines.forEach { it?.release() }; dynLines.clear()
         solidMesh = GpuMesh(d.solid); glowMesh = GpuMesh(d.glow); skyMesh = GpuMesh(buildSky(d.env))
+        d.solid = FloatArray(0)             // on the graphics chip now
         d.dynamics.forEach { dyn -> dynMeshes.add(GpuMesh(dyn.mesh)); dynLines.add(dyn.lines?.let { GpuMesh(it, GLES30.GL_LINES) }) }
+        GpuMesh.freeStaging()
         data = d
         sceneTime = 0f; gaps = 0; bestStreak = 0
         reset()
+    }
+
+    /** Quezon City time of day: new sky and light on the same level (no rebuild). */
+    fun refreshEnv() {
+        val d = data ?: return
+        d.env = Scenarios.qcEnv()
+        skyMesh?.release(); skyMesh = GpuMesh(buildSky(d.env)); GpuMesh.freeStaging()
     }
 
     fun reset() {
@@ -288,6 +328,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
 
     // ---------------------------------------------------------------- drawing
     private val fwd = FloatArray(3)
+    private val scR = FloatArray(3); private val scDf = FloatArray(3)     // scratch vectors reused every frame
 
     /** Flight camera (FPV or behind; station "down" on the Death Star), then the view with motion blur. */
     fun draw(w: Int, h: Int, dt: Float) {
@@ -304,7 +345,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         val third = thirdPerson
         val k = if (drone.isShip) drone.size * 1.43f else 1f
         if (sc.upAt != null) {
-            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            val U = physics.up; val H = physics.head; val R = scR; physics.right(R)
             val cp2 = cos(camPitch); val sp2 = sin(camPitch)
             for (i in 0..2) f[i] = H[i] * cp2 + U[i] * sp2
             ux = (U[0] * cp2 - H[0] * sp2) * cr + R[0] * sr
@@ -314,7 +355,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
                 val back = 1.05f * k; val upOff = 0.38f * k
                 chase(poseX - H[0] * back + U[0] * upOff, poseY - H[1] * back + U[1] * upOff, poseZ - H[2] * back + U[2] * upOff, dt)
                 ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
-                val df = FloatArray(3); physics.forward(df)
+                val df = scDf; physics.forward(df)
                 val ahead = 1.6f * k
                 aim(f, poseX + df[0] * ahead + U[0] * 0.05f * k - ex, poseY + df[1] * ahead + U[1] * 0.05f * k - ey, poseZ + df[2] * ahead + U[2] * 0.05f * k - ez)
                 ux = U[0]; uy = U[1]; uz = U[2]
@@ -445,7 +486,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
 
     private fun headingInto(m: FloatArray, sc: SceneData) {
         if (sc.upAt != null) {
-            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            val U = physics.up; val H = physics.head; val R = scR; physics.right(R)
             Matrix.setIdentityM(basis, 0)
             for (i in 0..2) { basis[i] = R[i]; basis[4 + i] = U[i]; basis[8 + i] = -H[i] }
             Matrix.multiplyMM(baseTmp, 0, m, 0, basis, 0); System.arraycopy(baseTmp, 0, m, 0, 16)

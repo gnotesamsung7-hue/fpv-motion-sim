@@ -22,6 +22,7 @@ object Fx {
     @Volatile var volume = 0.7f
     @Volatile var muted = false
     @Volatile var motionBlur = 1      // 0 off, 1 normal (film shutter), 2 strong
+    @Volatile var showPerf = false    // performance overlay (frame times) on the OSD
     val shutter get() = if (motionBlur >= 2) 1.0f else 0.5f
 
     /** Phone set to "remove animations" -> start in Lite (no flicker, no auto-rotate). */
@@ -34,11 +35,12 @@ object Fx {
         volume = p.getFloat("volume", 0.7f)
         muted = p.getBoolean("muted", false)
         motionBlur = p.getInt("motionBlur", if (reduceMotion(ctx)) 0 else 1)
+        showPerf = p.getBoolean("showPerf", false)
     }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
-            .putInt("fx", level).putFloat("volume", volume).putBoolean("muted", muted).putInt("motionBlur", motionBlur).apply()
+            .putInt("fx", level).putFloat("volume", volume).putBoolean("muted", muted).putInt("motionBlur", motionBlur).putBoolean("showPerf", showPerf).apply()
     }
 }
 

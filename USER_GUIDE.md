@@ -117,6 +117,7 @@ You can also fly with the keyboard. Press **H** in flight to see this list.
 | **Tab** / **Shift+Tab** | next / previous level |
 | **G** | gap size (Gaps level) |
 | **T** | Day, Golden Hour or Night (Quezon City) |
+| **F3** | frame times (to see where it lags) |
 | **E** | ENGAGE on the Death Star |
 | **B** | motion blur (starts off) |
 | **R** | reset position |
@@ -410,10 +411,11 @@ Tap **Share link** to send it in a message.
 - If Windows won't open the laptop app, click **More info**, then **Run anyway**.
 - If the phone can't find the laptop, check both are on the same Wi-Fi. Then tap **Type sim IP** on the phone.
 - If it still can't connect, open **Windows Security → Firewall & network protection → Allow an app through firewall**. Tick **Private** for **Gabriel FPV Sim**.
+- To see where it lags, turn on **Performance overlay** in **Settings** on the phone, or press **F3** on the laptop. It shows how long each frame takes and how much 3D is drawn.
 - If the laptop version feels slow, check that motion blur is off (press **B**). The game also lowers its sharpness by itself to stay smooth. The top-left panel shows the fps and **res** (how sharp it draws).
 
 ## Version
 
-Gabriel FPV Sim 2.9.2 – 24 December 2026 (phone and Windows)
+Gabriel FPV Sim 2.10.0 – 25 December 2026 (phone and Windows)
 
 Quezon City map data © OpenStreetMap contributors (openstreetmap.org/copyright).

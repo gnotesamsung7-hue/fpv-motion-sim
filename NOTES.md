@@ -44,6 +44,16 @@ Source of truth for decisions. Update on every change.
 - v1.3.0: volume buttons are cruise control: ±10% per press (hold repeats every 160 ms), range -100..+100%, Stop button = 0.
   Sent thrust = cruise + trigger bar (boost), clamped -1..1.
 
+## v2.10.0 (25 Dec 2026): performance phases 0 + 1 (from the frame-pacing audit)
+- **Phase 0, measuring**: `FramePerf` (shared, allocation-free): last 240 frame times -> avg / p95 / max, hitches (> 33 ms) in the last 10 s, CPU time for flight+traffic and for issuing draw commands, vertices and draw calls per frame (counted in `GpuMesh.draw`). Phone: Settings > **Performance overlay** (`Fx.showPerf`, two lines above the bottom of the OSD). Laptop: **F3**. No GPU timer queries (not in Android's GLES30 API); frame time minus CPU time ~ graphics chip + waiting for the screen.
+- **Phase 1, same picture and gameplay**:
+  - Vertex format on the graphics chip 40 -> 20 bytes (`GpuMesh`, phone and laptop): float3 position, normalized signed-byte normal, unsigned-byte colour, emit byte x60 (shader `vEmit = aEmit / 60.0`). Checked on every mesh of every level (1.72M vertices): positions identical, colours identical (all were 8-bit), emit values 0.1...3 exact, normals within 0.37 degrees. Quezon City VBOs 21.5 MB -> 10.8 MB.
+  - One reusable upload buffer per scene build (`GpuMesh.freeStaging()` after), instead of a new direct buffer per mesh.
+  - `SceneData.solid` emptied after upload (QC: 16 MB of heap freed). A lost GL context rebuilds the level as before.
+  - Quezon City **time of day no longer rebuilds the level**: `SceneData.env` is a var; phone `renderer.refreshEnv`, laptop `Scene.refreshEnv()` swap the env and the sky mesh only (`Scenarios.qcEnv()`).
+  - Scratch vectors reused in the camera / station-frame code (no per-frame FloatArrays); the Death Star orbit text is re-formatted only when a shown number changes.
+- Not done in phase 1: drawing the sky last (needs depth changes, risk to the look) and rewriting the phone HUD's text formatting (measured minor: ~8 short strings 30x a second).
+
 ## v2.9.2 (24 Dec 2026): Windows still lagging -> draw smaller when needed
 - The 3D view is now always drawn into the MotionBlur off-screen target at `Scene.renderScale` x the window size and scaled up: `MotionBlur.end(..., outW, outH)` (blur on) or new `MotionBlur.endPlain(outW, outH)` (blur off: MSAA resolve + linear blit). Phone app unchanged (defaults).
 - `Main.autoResolution()` (once a second): fps < 50 -> scale -0.1 (min 50%); fps >= 58 for 3 s -> +0.05; never above full-HD worth of pixels (high-DPI / 4K laptops). HUD shows `res NN%`.

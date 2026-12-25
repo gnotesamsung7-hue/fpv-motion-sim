@@ -34,6 +34,7 @@ const val APK_URL = "https://github.com/gnotesamsung7-hue/fpv-motion-sim/release
 class App(private val smokeDir: String?) {
     private var window = 0L
     private var fbW = 1280; private var fbH = 720
+    private var showPerf = false
     private val version = App::class.java.getResource("/version.txt")?.readText()?.trim() ?: "dev"
     private lateinit var scene: Scene
     private val overlay = Overlay()
@@ -125,7 +126,7 @@ class App(private val smokeDir: String?) {
         while (!GLFW.glfwWindowShouldClose(window)) {
             GLFW.glfwPollEvents()
             val now = System.nanoTime()
-            val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f); last = now
+            val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f); FramePerf.frame(now - last, now); last = now
             val w = IntArray(1); val h = IntArray(1); GLFW.glfwGetFramebufferSize(window, w, h)
             fbW = maxOf(1, w[0]); fbH = maxOf(1, h[0])
             while (true) { val e = events.poll() ?: break; toast(e, 0x2DE2FF) }
@@ -136,8 +137,9 @@ class App(private val smokeDir: String?) {
                 drawTitleBackground()
             } else {
                 if (resetFromPhone) { resetFromPhone = false; scene.reset(); toast("Reset", 0x2DE2FF) }
-                flyInput(dt)
+                val t0 = System.nanoTime(); flyInput(dt); val t1 = System.nanoTime()
                 scene.draw(fbW, fbH, dt)
+                FramePerf.addSim(t1 - t0); FramePerf.addDraw(System.nanoTime() - t1)
             }
             if (System.currentTimeMillis() - lastOverlay > 50) { drawOverlay(); lastOverlay = System.currentTimeMillis() }
             overlay.draw(fbW, fbH)
@@ -162,6 +164,7 @@ class App(private val smokeDir: String?) {
     private fun keys() {
         if (tapped(GLFW.GLFW_KEY_F11)) toggleFullscreen()
         if (tapped(GLFW.GLFW_KEY_H)) showHelp = !showHelp
+        if (tapped(GLFW.GLFW_KEY_F3)) showPerf = !showPerf
         val n = Scenario.values().size; val crafts = DroneKind.values()
         if (inTitle) {
             if (tapped(GLFW.GLFW_KEY_DOWN)) levelIdx = (levelIdx + 1) % n
@@ -191,7 +194,7 @@ class App(private val smokeDir: String?) {
             scene.tier = GapTier.values()[(scene.tier.ordinal + 1) % 3]; builtLevel = -1; ensureLevel(); toast("Gaps: " + scene.tier.label, 0x2DE2FF)
         }
         if (tapped(GLFW.GLFW_KEY_T) && scene.scenario == Scenario.QC_CIRCLE) {
-            Scenarios.qcTime = ChaseTime.values()[(Scenarios.qcTime.ordinal + 1) % 3]; builtLevel = -1; ensureLevel(); toast("Time: " + Scenarios.qcTime.label, 0x2DE2FF)
+            Scenarios.qcTime = ChaseTime.values()[(Scenarios.qcTime.ordinal + 1) % 3]; scene.refreshEnv(); toast("Time: " + Scenarios.qcTime.label, 0x2DE2FF)
         }
     }
 
@@ -323,6 +326,12 @@ class App(private val smokeDir: String?) {
         o.panel(g, px(16f, s), fbH - bh - px(16f, s), px(430f, s), bh)
         lines.forEachIndexed { i, (l, c) -> o.text(g, l, px(30f, s), fbH - bh - px(16f, s) + px(30f + 26f * i, s), c, o.font(px(17f, s).toFloat(), mono = true)) }
         if (scene.scenario == Scenario.QC_CIRCLE) o.text(g, "Map data © OpenStreetMap contributors", fbW - px(330f, s), fbH - px(14f, s), o.dim, o.font(px(13f, s).toFloat()))
+        if (showPerf) {     // F3: frame times (to find where it lags)
+            val pl = FramePerf.text.split('\n')
+            val pw = px(560f, s); val py = fbH - bh - px(32f, s) - px(16f + 22f * pl.size, s)
+            o.panel(g, px(16f, s), py, pw, px(16f + 22f * pl.size, s))
+            pl.forEachIndexed { i, l -> o.text(g, l, px(30f, s), py + px(28f + 22f * i, s), o.white, o.font(px(14f, s).toFloat(), mono = true)) }
+        }
         // top right: controller
         val cl = controllerLines()
         val cw = px(470f, s); val ch = px(20f + 24f * cl.size, s)
@@ -354,7 +363,7 @@ class App(private val smokeDir: String?) {
             "A / D" to "slide left / right", "Space / Shift" to "up / down", "" to "",
             "1  2  3" to "Cine · Normal · Sport", "V" to "FPV / Behind view", "C" to "next drone or ship", "Tab / Shift+Tab" to "next / previous level",
             "G" to "gap size (Gaps)", "T" to "time of day (Quezon City)", "E" to "ENGAGE (Death Star tunnel)", "B" to "motion blur", "R" to "reset position",
-            "F11" to "full screen", "Esc" to "menu", "H" to "hide this",
+            "F11" to "full screen", "Esc" to "menu", "H" to "hide this", "F3" to "frame times",
         )
         val w = px(520f, s); val h = px(40f + 26f * keys.size, s)
         val x = fbW / 2 - w / 2; val y = fbH / 2 - h / 2
@@ -402,8 +411,9 @@ class App(private val smokeDir: String?) {
         level(Scenario.QC_CIRCLE, DroneKind.AVATA360, true); scene.rateMode = RateMode.SPORT
         frame(true, 80, 0.6f, -25f); println("TIME qc %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4_qc")
         scene.renderScale = 0.6f; println("TIME qc at 60%% resolution %d us/frame".format(frame(true, 60, 0.5f, 0f))); shot("4c_qc_res60"); scene.renderScale = 1f
-        Scenarios.qcTime = ChaseTime.NIGHT; builtLevel = -1; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
-        frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY
+        builtLevel = -1; level(Scenario.QC_CIRCLE, DroneKind.AVATA, false); scene.rateMode = RateMode.NORMAL
+        Scenarios.qcTime = ChaseTime.NIGHT; scene.refreshEnv()          // time of day without rebuilding the level
+        frame(true, 90, 0.5f, -20f); frame(true, 30, 0.4f, 5f); shot("4b_qc_night"); Scenarios.qcTime = ChaseTime.DAY; scene.refreshEnv()
         level(Scenario.DEATH_STAR, DroneKind.AVATA, false); scene.rateMode = RateMode.SPORT; scene.blurLevel = 1
         frame(true, 120, 1f, -30f); println("TIME deathstar %d us/frame".format(frame(true, 60, 1f, 0f))); shot("5_trench_fpv")
         level(Scenario.DEATH_STAR, DroneKind.XWING, true); scene.rateMode = RateMode.NORMAL

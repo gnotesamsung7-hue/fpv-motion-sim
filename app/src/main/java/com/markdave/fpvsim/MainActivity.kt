@@ -512,6 +512,13 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             text = "Mute all sounds"; isChecked = Fx.muted; setTextColor(Palette.text)
             setOnCheckedChangeListener { _, on -> Fx.muted = on; Fx.save(this@MainActivity) }
         })
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "Performance overlay"; isChecked = Fx.showPerf; setTextColor(Palette.text)
+            setOnCheckedChangeListener { _, on -> Fx.showPerf = on; Fx.save(this@MainActivity) }
+        })
+        col.addView(TextView(this).apply {
+            text = "Shows frame times on the screen while you fly, to find where it lags."; textSize = 12f; setTextColor(Palette.subText)
+        })
         dialog().setTitle("Settings").setView(android.widget.ScrollView(this).apply { addView(col) })
             .setPositiveButton("Done", null).show()
     }
@@ -635,7 +642,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
             Scenario.QC_CIRCLE -> {
                 Scenarios.qcTime = ChaseTime.values()[(Scenarios.qcTime.ordinal + 1) % 3]
                 prefs.edit().putInt("qcTime", Scenarios.qcTime.ordinal).apply()
-                renderer.rebuildScene = true
+                renderer.refreshEnv = true          // same level, new sky and light: no rebuild
             }
             else -> {}
         }

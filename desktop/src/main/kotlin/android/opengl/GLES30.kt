@@ -22,7 +22,7 @@ object GLES30 {
     const val GL_DEPTH_TEST = 0x0B71; const val GL_CULL_FACE = 0x0B44; const val GL_BLEND = 0x0BE2
     const val GL_SRC_ALPHA = 0x0302; const val GL_ONE = 1; const val GL_ONE_MINUS_SRC_ALPHA = 0x0303
     const val GL_VERTEX_SHADER = 0x8B31; const val GL_FRAGMENT_SHADER = 0x8B30; const val GL_COMPILE_STATUS = 0x8B81; const val GL_LINK_STATUS = 0x8B82
-    const val GL_TEXTURE_2D = 0x0DE1; const val GL_RGBA8 = 0x8058; const val GL_RGBA = 0x1908; const val GL_UNSIGNED_BYTE = 0x1401
+    const val GL_TEXTURE_2D = 0x0DE1; const val GL_RGBA8 = 0x8058; const val GL_RGBA = 0x1908; const val GL_UNSIGNED_BYTE = 0x1401; const val GL_BYTE = 0x1400
     const val GL_DEPTH_COMPONENT24 = 0x81A6; const val GL_DEPTH_COMPONENT = 0x1902; const val GL_UNSIGNED_INT = 0x1405
     const val GL_LINEAR = 0x2601; const val GL_NEAREST = 0x2600
     const val GL_TEXTURE_MIN_FILTER = 0x2801; const val GL_TEXTURE_MAG_FILTER = 0x2800
@@ -34,7 +34,10 @@ object GLES30 {
 
     fun glGenBuffers(n: Int, ids: IntArray, off: Int) { for (i in 0 until n) ids[off + i] = GL15.glGenBuffers() }
     fun glBindBuffer(target: Int, id: Int) = GL15.glBindBuffer(target, id)
-    fun glBufferData(target: Int, size: Int, data: Buffer, usage: Int) = GL15.glBufferData(target, data as FloatBuffer, usage)
+    fun glBufferData(target: Int, size: Int, data: Buffer, usage: Int) = when (data) {
+        is java.nio.ByteBuffer -> GL15.glBufferData(target, data, usage)
+        else -> GL15.glBufferData(target, data as FloatBuffer, usage)
+    }
     fun glDeleteBuffers(n: Int, ids: IntArray, off: Int) { for (i in 0 until n) GL15.glDeleteBuffers(ids[off + i]) }
     fun glVertexAttribPointer(i: Int, size: Int, type: Int, norm: Boolean, stride: Int, offset: Int) =
         GL20.glVertexAttribPointer(i, size, type, norm, stride, offset.toLong())

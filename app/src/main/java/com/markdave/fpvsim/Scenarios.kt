@@ -53,13 +53,13 @@ class SceneEnv(
 
 class SceneData(
     val scenario: Scenario,
-    val solid: FloatArray,
+    var solid: FloatArray,               // emptied by the renderer once it is on the graphics chip
     val glow: FloatArray,
     val colliders: List<Aabb>,      // static + dynamic (dynamic boxes are updated in place)
     val gaps: List<GapZone>,
     val dynamics: List<DynamicObject>,
     val spawn: FloatArray,          // x, y, z, yaw(rad)
-    val env: SceneEnv,
+    var env: SceneEnv,                   // var: Quezon City's time of day swaps it without rebuilding
     val floorY: Float,
     val drone: String,                    // the level's own drone key ("neo" / "avata"); you can pick another per level
     val targets: List<DynamicObject>,     // things to chase (cars); their distance shows on the OSD
@@ -344,6 +344,9 @@ object Scenarios {
     @Volatile var chaseTime = ChaseTime.GOLDEN
     @Volatile var qcTime = ChaseTime.DAY       // Quezon City: Day / Golden Hour / Night (lit windows and park lights)
 
+    /** Quezon City's sky and light for the chosen time of day (the level itself doesn't change). */
+    fun qcEnv(): SceneEnv = when (qcTime) { ChaseTime.DAY -> CITY_DAY; ChaseTime.GOLDEN -> GOLDEN; ChaseTime.NIGHT -> CITY_NIGHT }
+
     fun build(s: Scenario, tier: GapTier): SceneData = when (s) {
         Scenario.GAPS -> gapCourse(tier)
         Scenario.CAR_CHASE -> carChase()
@@ -381,8 +384,7 @@ object Scenarios {
         // Traffic on the avenues: each one-way side of the dual roads, from the city file (osm_city.py --carriageways)
         if (city != null) for ((name, cars) in AVENUE_CARS) CityModels.path(city, name)?.let { (pts, lanes) -> avenueTraffic(k, pts, lanes, cars) }
         // Start on the path south of the Quezon Memorial Shrine, facing north toward it (QC sign in front)
-        val env = when (qcTime) { ChaseTime.DAY -> CITY_DAY; ChaseTime.GOLDEN -> GOLDEN; ChaseTime.NIGHT -> CITY_NIGHT }
-        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), env, drone = "avata")
+        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), qcEnv(), drone = "avata")
     }
 
     /** Cars driving round a closed road from the city file, each in its own lane at a steady speed (same lane, same speed: no overtaking). */

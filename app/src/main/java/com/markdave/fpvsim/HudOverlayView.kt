@@ -168,6 +168,12 @@ class HudOverlayView(context: Context) : View(context) {
         if (Telemetry.targetM < 90f) rows.add("CAR %5.1f m".format(Telemetry.targetM))   // chase distance
         c.drawRect(tx - 6 * dp, ty - 16 * dp, tx + 150 * dp, ty + rows.size * 18 * dp - 8 * dp, panel)
         for (r in rows) { c.drawText(r, tx, ty, text); ty += 18 * dp }
+        if (Fx.showPerf) {      // performance overlay (Settings): two lines along the bottom
+            val lines = FramePerf.text.split('\n')
+            val py = h - 64 * dp
+            c.drawRect(tx - 6 * dp, py - 16 * dp, w * 0.62f, py + lines.size * 18 * dp - 8 * dp, panel)
+            lines.forEachIndexed { i, l -> c.drawText(l, tx, py + i * 18 * dp, text) }
+        }
 
         // Gaps / streak (top right, under the control bar)
         val gx = w - 175 * dp; val gy = 70 * dp

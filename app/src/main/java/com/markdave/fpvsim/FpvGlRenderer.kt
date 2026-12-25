@@ -12,12 +12,18 @@ import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** One vertex buffer of flat-shaded triangles (10 floats per vertex). */
+/**
+ * One vertex buffer of triangles. Built from 10 floats per vertex (LowPolyMeshBuilder), stored on the graphics
+ * chip in 20 bytes: position (3 floats), normal (3 signed bytes), colour (3 bytes) and emit (1 byte, x60, so
+ * 0.1 ... 3 stay exact). Half the memory and bandwidth of the old 40-byte layout; colours were 8-bit already.
+ */
 class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
     val count = data.size / LowPolyMeshBuilder.FLOATS_PER_VERTEX
     private val vbo = IntArray(1)
@@ -26,21 +32,47 @@ class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
         if (count > 0) {
             GLES30.glGenBuffers(1, vbo, 0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-            val fb = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            fb.put(data).position(0)
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, fb, GLES30.GL_STATIC_DRAW)
+            val bb = pack(data, count)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * STRIDE, bb, GLES30.GL_STATIC_DRAW)
         }
     }
 
     fun draw() {
         if (count == 0) return
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-        val stride = LowPolyMeshBuilder.FLOATS_PER_VERTEX * 4
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 24)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 36)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, STRIDE, 0)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_BYTE, true, STRIDE, 12)
+        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_UNSIGNED_BYTE, true, STRIDE, 16)
+        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_UNSIGNED_BYTE, false, STRIDE, 19)   // shader divides by 60
         GLES30.glDrawArrays(mode, 0, count)
+        FramePerf.verts += count; FramePerf.draws++
+    }
+
+    companion object {
+        const val STRIDE = 20
+        private var staging: ByteBuffer? = null           // one reusable upload buffer (freed after a scene is built)
+
+        private fun pack(d: FloatArray, n: Int): ByteBuffer {
+            val need = n * STRIDE
+            var bb = staging
+            if (bb == null || bb.capacity() < need) { bb = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder()); staging = bb }
+            bb!!.clear()
+            fun sb(v: Float) = (v * 127f).roundToInt().coerceIn(-127, 127).toByte()
+            fun ub(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
+            var o = 0
+            for (i in 0 until n) {
+                bb.putFloat(d[o]); bb.putFloat(d[o + 1]); bb.putFloat(d[o + 2])
+                bb.put(sb(d[o + 3])); bb.put(sb(d[o + 4])); bb.put(sb(d[o + 5])); bb.put(0)
+                bb.put(ub(d[o + 6])); bb.put(ub(d[o + 7])); bb.put(ub(d[o + 8]))
+                bb.put((d[o + 9] * 60f).roundToInt().coerceIn(0, 255).toByte())
+                o += LowPolyMeshBuilder.FLOATS_PER_VERTEX
+            }
+            bb.flip()
+            return bb
+        }
+
+        /** Let the upload buffer go (call after building a scene, so its memory isn't kept). */
+        fun freeStaging() { staging = null }
     }
 
     fun release() {
@@ -193,7 +225,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             vec4 w = uModel * vec4(aPos, 1.0);
             vWorld = w.xyz;
             vNor = mat3(uModel) * aNor;
-            vCol = aCol; vEmit = aEmit;
+            vCol = aCol; vEmit = aEmit / 60.0;   // emit is stored as a byte x60 (GpuMesh)
             gl_Position = uMVP * vec4(aPos, 1.0);
         }"""
 
@@ -313,9 +345,19 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     // ---------------------------------------------------------------- scene management
     @Volatile var rebuildScene = false      // set after the Car Chase race setup changes
+    @Volatile var refreshEnv = false        // Quezon City time of day changed: new sky and light, same level (no rebuild)
+    private var lastOState = -1; private var lastOSpd = 0f; private var lastOAp = 0f; private var lastOPe = 0f
 
     private fun ensureScene() {
         val s = requestedScenario; val t = requestedTier
+        val cur = scene
+        if (refreshEnv && !rebuildScene && cur != null && builtScenario == s && s == Scenario.QC_CIRCLE) {
+            refreshEnv = false
+            cur.env = Scenarios.qcEnv()
+            skyMesh?.release(); skyMesh = GpuMesh(buildSky(cur.env)); GpuMesh.freeStaging()
+            return
+        }
+        refreshEnv = false
         if (!rebuildScene && builtScenario == s && (s != Scenario.GAPS || builtTier == t)) return
         rebuildScene = false
         if (!CarModels.tried) return      // the chase cars are still loading (a moment after start)
@@ -324,6 +366,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         dynMeshes.forEach { it.release() }; dynMeshes.clear()
         dynLines.forEach { it?.release() }; dynLines.clear()
         solidMesh = GpuMesh(data.solid)
+        data.solid = FloatArray(0)          // on the graphics chip now; a lost GL context rebuilds the level anyway
         screenBlur.forget(); recBlur.forget()
         glowMesh = GpuMesh(data.glow)
         skyMesh = GpuMesh(buildSky(data.env))
@@ -331,6 +374,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             dynMeshes.add(GpuMesh(d.mesh))
             dynLines.add(d.lines?.let { GpuMesh(it, GLES30.GL_LINES) })
         }
+        GpuMesh.freeStaging()
         scene = data
         builtScenario = s; builtTier = t
         sceneTime = 0f
@@ -388,6 +432,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
         val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1e9f).coerceIn(0f, 0.1f)
+        if (lastNs != 0L) FramePerf.frame(now - lastNs, now)
         lastNs = now
         fpsCount++
         if (now - fpsStart > 1_000_000_000L) { Telemetry.fps = fpsCount; fpsCount = 0; fpsStart = now }
@@ -416,6 +461,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         if (replay) { drawReplay(sc, dt); return }
 
         val link = coop
+        val simStart = System.nanoTime()
         sceneTime = if (link != null && link.followHostClock()) link.hostSceneTime() else sceneTime + dt
         sc.dynamics.forEach { it.update(sceneTime) }
 
@@ -457,16 +503,25 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             best = min(best, sqrt(dx * dx + dy * dy + dz * dz))
         }
         Telemetry.targetM = best
-        Telemetry.orbitText = when {
-            sc.orbitGM <= 0f || physics.orbitBlend < 0.05f -> ""
-            physics.apoapsis < 0f -> "ORBIT: ESCAPING · %.0f km/h".format(physics.speed * 3.6f)
-            physics.periapsis < 0f -> "ORBIT: Pe below the surface · Ap %.0f m · %.0f km/h".format(physics.apoapsis, physics.speed * 3.6f)
-            else -> "ORBIT: Pe %.0f m · Ap %.0f m · %.0f km/h".format(physics.periapsis, physics.apoapsis, physics.speed * 3.6f)
+        // orbit line: only re-written when a shown number changes (it was formatted every frame)
+        val oState = when { sc.orbitGM <= 0f || physics.orbitBlend < 0.05f -> 0; physics.apoapsis < 0f -> 1; physics.periapsis < 0f -> 2; else -> 3 }
+        val oSpd = floor(physics.speed * 3.6f + 0.5f); val oAp = floor(physics.apoapsis + 0.5f); val oPe = floor(physics.periapsis + 0.5f)
+        if (oState != lastOState || oSpd != lastOSpd || (oState >= 2 && oAp != lastOAp) || (oState == 3 && oPe != lastOPe)) {
+            lastOState = oState; lastOSpd = oSpd; lastOAp = oAp; lastOPe = oPe
+            Telemetry.orbitText = when (oState) {
+                0 -> ""
+                1 -> "ORBIT: ESCAPING · %.0f km/h".format(physics.speed * 3.6f)
+                2 -> "ORBIT: Pe below the surface · Ap %.0f m · %.0f km/h".format(physics.apoapsis, physics.speed * 3.6f)
+                else -> "ORBIT: Pe %.0f m · Ap %.0f m · %.0f km/h".format(physics.periapsis, physics.apoapsis, physics.speed * 3.6f)
+            }
         }
 
         link?.publishLocal(physics.x, physics.y, physics.z, physics.yaw, sceneTime, sc.scenario.ordinal, requestedTier.ordinal)
+        FramePerf.addSim(System.nanoTime() - simStart)
 
+        val drawStart = System.nanoTime()
         drawFlight(sc, dt)
+        FramePerf.addDraw(System.nanoTime() - drawStart)
     }
 
     /** Replay of the saved 360 flight: the drone flies its path again while you choose where to look. */
@@ -492,6 +547,9 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     }
 
     private val fwd = FloatArray(3)
+    // scratch vectors reused every frame (no garbage while flying)
+    private val scRv = FloatArray(3); private val scR = FloatArray(3); private val scR2 = FloatArray(3)
+    private val scH = FloatArray(3); private val scDf = FloatArray(3)
 
     private fun setOrbit(sc: SceneData) {
         physics.orbitGM = sc.orbitGM; physics.orbitR0 = 560f; physics.orbitR1 = 600f; physics.orbitSurface = 500f
@@ -573,14 +631,14 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         var ex = poseX; var ey = poseY; var ez = poseZ
         val third = thirdPerson
         val k = if (drone.isShip) drone.size * 1.43f else 1f      // the chase camera backs off for a big ship
-        val rv = floatArrayOf(rx, 0f, rz)                           // camera right (VR eyes)
+        val rv = scRv; rv[0] = rx; rv[1] = 0f; rv[2] = rz            // camera right (VR eyes)
         if (sc.upAt != null && !reframe) {
             // Station mode (Death Star): the horizon follows the station, so the trench floor stays below you.
-            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            val U = physics.up; val H = physics.head; val R = scR; physics.right(R)
             val ly = if (look) lookYaw else 0f
             val cy = cos(ly); val sy = sin(ly)
-            val h = FloatArray(3) { H[it] * cy + R[it] * sy }
-            val r = FloatArray(3) { R[it] * cy - H[it] * sy }
+            val h = scH; val r = scR2
+            for (i in 0..2) { h[i] = H[i] * cy + R[i] * sy; r[i] = R[i] * cy - H[i] * sy }
             val cp2 = cos(camPitch); val sp2 = sin(camPitch)
             for (i in 0..2) f[i] = h[i] * cp2 + U[i] * sp2
             ux = (U[0] * cp2 - h[0] * sp2) * cr + r[0] * sr
@@ -595,7 +653,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
                 val kk = if (dt <= 0f) 1f else 1f - exp(-dt * 7f)
                 camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
                 ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
-                val df = FloatArray(3); physics.forward(df)
+                val df = scDf; physics.forward(df)
                 val ahead = (if (look) 0.3f else 1.6f) * k
                 val tx = poseX + df[0] * ahead + U[0] * 0.05f * k - ex; val ty = poseY + df[1] * ahead + U[1] * 0.05f * k - ey
                 val tz = poseZ + df[2] * ahead + U[2] * 0.05f * k - ez
@@ -615,7 +673,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             camPos[0] += (wx - camPos[0]) * kk; camPos[1] += (wy - camPos[1]) * kk; camPos[2] += (wz - camPos[2]) * kk
             camPos[1] = max(camPos[1], sc.floorY + 0.12f)
             ex = camPos[0]; ey = camPos[1]; ez = camPos[2]
-            val df = FloatArray(3)
+            val df = scDf
             val dcp = cos(posePitch)
             df[0] = sin(poseYaw) * dcp; df[1] = sin(posePitch); df[2] = -cos(poseYaw) * dcp
             val ahead = (if (look) 0.3f else 1.6f) * k      // orbiting: keep the drone in the middle
@@ -706,7 +764,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     /** Heading: world yaw, or in station mode the station frame (right, up, back). */
     private fun headingInto(m: FloatArray, sc: SceneData) {
         if (sc.upAt != null && !reframe) {
-            val U = physics.up; val H = physics.head; val R = FloatArray(3); physics.right(R)
+            val U = physics.up; val H = physics.head; val R = scR; physics.right(R)
             Matrix.setIdentityM(basis, 0)
             for (i in 0..2) { basis[i] = R[i]; basis[4 + i] = U[i]; basis[8 + i] = -H[i] }
             Matrix.multiplyMM(baseTmp, 0, m, 0, basis, 0); System.arraycopy(baseTmp, 0, m, 0, 16)
