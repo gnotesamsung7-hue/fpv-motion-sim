@@ -14,6 +14,8 @@ object CityModels {
     @Volatile var qcCircle: City? = null; private set
     @Volatile var qcShrine: City? = null; private set     // Blender model: Quezon Memorial Shrine, plaza and QC sign
     @Volatile var qcCityHall: City? = null; private set   // our model: Quezon City Hall (models/city/make_qc_cityhall.py)
+    @Volatile var qcTrees: City? = null; private set      // Quezon City trees, full (near the camera)
+    @Volatile var qcTreesFar: City? = null; private set   // the same trees, simple (far tiles)
     @Volatile var qcPark: City? = null; private set       // our models: lampposts, hedges, lights, stalls, plaza (make_qc_park.py)
 
     // Death Star stage (models/deathstar): the station from Mark's STL, 1 km across, and its surface radius map;
@@ -29,6 +31,8 @@ object CityModels {
         qcShrine = try { parse(read("qc_shrine.fpvsim.bin")) } catch (_: Exception) { null }
         qcCityHall = try { parse(read("qc_cityhall.fpvsim.bin")) } catch (_: Exception) { null }
         qcPark = try { parse(read("qc_park.fpvsim.bin")) } catch (_: Exception) { null }
+        qcTrees = try { parse(read("qc_circle_trees.fpvsim.bin")) } catch (_: Exception) { null }
+        qcTreesFar = try { parse(read("qc_circle_trees_far.fpvsim.bin")) } catch (_: Exception) { null }
         deathStar = try { parse(read("deathstar.fpvsim.bin")) } catch (_: Exception) { null }
         deathStarR = try { radiusMap(read("deathstar_r.bin")) } catch (_: Exception) { null }
         deathStarBand = try { radiusMap(read("deathstar_band.bin")) } catch (_: Exception) { null }
@@ -56,6 +60,9 @@ object CityModels {
         val nums = Regex("-?\\d+(\\.\\d+)?").findAll(obj.substring(obj.indexOf("\"points\""))).map { it.value.toFloat() }.toList()
         return List(nums.size / 2) { floatArrayOf(nums[it * 2], nums[it * 2 + 1]) } to lanes
     }
+
+    /** Triangles per object in a file of same-sized objects (the trees files), from its info; 0 if not given. */
+    fun groupTris(c: City): Int = Regex("\"group_tris\":(\\d+)").find(c.info)?.groupValues?.get(1)?.toInt() ?: 0
 
     /** Copy of a model's vertices and colliders moved to (dx, dz) on the ground. */
     fun placed(c: City, dx: Float, dz: Float): City {

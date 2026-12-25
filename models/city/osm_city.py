@@ -319,6 +319,28 @@ def tree(mesh, x, z, h, cr, rnd, lean=None):
             p, q = ring[k], ring[(k + 1) % 8]
             mesh.tri(top, q, p, leaf, nrms=((0, 1, 0), rn[(k + 1) % 8], rn[k]))
             mesh.tri(bot, p, q, under, nrms=((0, 1, 0), rn[k], rn[(k + 1) % 8]))
+    return base
+
+
+TREE_TRIS, FAR_TREE_TRIS = 94, 20
+
+
+def far_tree(mesh, x, z, h, cr, base):
+    """The same tree seen from far away (over ~200 m), 20 triangles, no random numbers (so the near trees and
+    everything after them stay exactly as they were): 4-sided trunk to the crown, one 6-sided rounded crown
+    as wide as the three canopy lumps together, in the tree's own leaf colour."""
+    tube(mesh, (x, 0, z), (x, h * 0.62, z), 0.32 + 0.022 * h, 0.2, TREE_TRUNK, sides=4)
+    rr = cr * 0.98; ry = cr * 0.36
+    cx, cy, cz = x, h * 0.65 + cr * 0.12, z
+    leaf = shade(base, 1.0); under = shade(leaf, 0.78)
+    ang = [k * math.pi / 3 for k in range(6)]
+    ring = [(cx + rr * math.cos(t), cy, cz + rr * math.sin(t)) for t in ang]
+    rn = [(math.cos(t), 0.25, math.sin(t)) for t in ang]
+    top = (cx, cy + ry, cz); bot = (cx, cy - ry * 0.75, cz)
+    for k in range(6):
+        p, q = ring[k], ring[(k + 1) % 6]
+        mesh.tri(top, q, p, leaf, nrms=((0, 1, 0), rn[(k + 1) % 6], rn[k]))
+        mesh.tri(bot, p, q, under, nrms=((0, 1, 0), rn[k], rn[(k + 1) % 6]))
 
 
 def poles_and_wires(mesh, colliders, ways, nodes, proj, on_road, cb, rnd):
@@ -394,6 +416,7 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
     proj = Proj(bounds)
     rnd = random.Random(seed)
     layers = {"buildings": Mesh(), "roads": Mesh(), "areas": Mesh(), "trees": Mesh(), "wires": Mesh()}
+    far_trees = Mesh()          # simple versions of the same trees, same order (written by --split-trees)
     colliders, landmarks = [], []
 
     # areas first
@@ -582,7 +605,10 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
         if len(cb):   # crowns stop short of building walls
             dx = np.maximum(np.maximum(cb[:, 0] - x, x - cb[:, 2]), 0); dz = np.maximum(np.maximum(cb[:, 1] - z, z - cb[:, 3]), 0)
             cr = float(max(3.5, min(cr, np.min(np.hypot(dx, dz)) + 1.5)))
-        tree(layers["trees"], x, z, h, cr, rnd, lean)
+        n0 = len(layers["trees"].v)
+        base = tree(layers["trees"], x, z, h, cr, rnd, lean)
+        far_tree(far_trees, x, z, h, cr, base)
+        assert len(layers["trees"].v) - n0 == TREE_TRIS * 3 and len(far_trees.v) == FAR_TREE_TRIS * 3 * (len(tree_spots) + 1), "tree triangle count changed"
         tree_spots.append((round(x, 2), round(z, 2), round(h, 2), round(cr, 2)))
         colliders.append((x - cr * 0.75, h * 0.62, z - cr * 0.75, x + cr * 0.75, h, z + cr * 0.75))    # crown (you can fly under it)
         colliders.append((x - 0.4, 0, z - 0.4, x + 0.4, h * 0.62, z + 0.4))                            # trunk
@@ -648,6 +674,7 @@ def build(path, seed=7, skip=(), clear=(), paths=(), carriageways=()):
         "triangles": {k: len(m.v) // 3 for k, m in layers.items()},
         "landmarks": sorted(landmarks, key=lambda l: -l["height"])[:60],
         "paths": path_out,
+        "far_trees": far_trees,        # dropped before writing (written by --split-trees)
         "tree_spots": tree_spots,      # x, z, height, crown radius (used by make_qc_park.py; dropped before writing)
     }
     return layers, colliders, info
@@ -706,6 +733,8 @@ def main():
     ap.add_argument("--skip", default="", help="OSM ids to leave out, e.g. w5137720,r84614")
     ap.add_argument("--clear", default="", help="tree-free circles x,z,r;x,z,r in metres")
     ap.add_argument("--paths", default="", help='road names to export for traffic, e.g. "Elliptical Road;Quezon Avenue"')
+    ap.add_argument("--split-trees", action="store_true", help="fpvsim without trees, plus <name>_trees and <name>_trees_far "
+                    "(full and simple trees, same order) so the app draws simple trees far away")
     ap.add_argument("--carriageways", default="", help='dual roads: each one-way direction becomes "Name#1", "Name#2"... for traffic')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -713,9 +742,13 @@ def main():
     layers, colliders, info = build(a.osm, skip=[x.strip() for x in a.skip.split(",") if x.strip()], clear=clear,
                                     paths=[x.strip() for x in a.paths.split(";") if x.strip()],
                                     carriageways=[x.strip() for x in a.carriageways.split(";") if x.strip()])
-    info["skipped"] = a.skip; info["clear"] = clear; info.pop("tree_spots", None)
+    info["skipped"] = a.skip; info["clear"] = clear; info.pop("tree_spots", None); far = info.pop("far_trees")
     f = a.formats.split(",")
-    if "fpvsim" in f: write_fpvsim(os.path.join(a.out, a.name + ".fpvsim.bin"), layers, colliders, info)
+    if "fpvsim" in f and a.split_trees:
+        write_fpvsim(os.path.join(a.out, a.name + ".fpvsim.bin"), {k: m for k, m in layers.items() if k != "trees"}, colliders, info)
+        write_fpvsim(os.path.join(a.out, a.name + "_trees.fpvsim.bin"), {"trees": layers["trees"]}, [], {"group_tris": TREE_TRIS})
+        write_fpvsim(os.path.join(a.out, a.name + "_trees_far.fpvsim.bin"), {"trees": far}, [], {"group_tris": FAR_TREE_TRIS})
+    elif "fpvsim" in f: write_fpvsim(os.path.join(a.out, a.name + ".fpvsim.bin"), layers, colliders, info)
     if "glb" in f: write_glb(os.path.join(a.out, a.name + ".glb"), layers)
     if "json" in f:
         with open(os.path.join(a.out, a.name + ".json"), "w") as fh: json.dump(info, fh, indent=1)

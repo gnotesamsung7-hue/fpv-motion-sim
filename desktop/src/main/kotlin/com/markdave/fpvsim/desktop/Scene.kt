@@ -3,74 +3,13 @@ package com.markdave.fpvsim.desktop
 import android.opengl.GLES30
 import android.opengl.Matrix
 import com.markdave.fpvsim.*
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * One vertex buffer of triangles (same as the phone app's GpuMesh). Built from 10 floats per vertex (LowPolyMeshBuilder), stored on the graphics
- * chip in 20 bytes: position (3 floats), normal (3 signed bytes), colour (3 bytes) and emit (1 byte, x60, so
- * 0.1 ... 3 stay exact). Half the memory and bandwidth of the old 40-byte layout; colours were 8-bit already.
- */
-class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
-    val count = data.size / LowPolyMeshBuilder.FLOATS_PER_VERTEX
-    private val vbo = IntArray(1)
-
-    init {
-        if (count > 0) {
-            GLES30.glGenBuffers(1, vbo, 0)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-            val bb = pack(data, count)
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * STRIDE, bb, GLES30.GL_STATIC_DRAW)
-        }
-    }
-
-    fun draw() {
-        if (count == 0) return
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, STRIDE, 0)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_BYTE, true, STRIDE, 12)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_UNSIGNED_BYTE, true, STRIDE, 16)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_UNSIGNED_BYTE, false, STRIDE, 19)   // shader divides by 60
-        GLES30.glDrawArrays(mode, 0, count)
-        FramePerf.verts += count; FramePerf.draws++
-    }
-
-    companion object {
-        const val STRIDE = 20
-        private var staging: ByteBuffer? = null           // one reusable upload buffer (freed after a scene is built)
-
-        private fun pack(d: FloatArray, n: Int): ByteBuffer {
-            val need = n * STRIDE
-            var bb = staging
-            if (bb == null || bb.capacity() < need) { bb = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder()); staging = bb }
-            bb!!.clear()
-            fun sb(v: Float) = (v * 127f).roundToInt().coerceIn(-127, 127).toByte()
-            fun ub(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
-            var o = 0
-            for (i in 0 until n) {
-                bb.putFloat(d[o]); bb.putFloat(d[o + 1]); bb.putFloat(d[o + 2])
-                bb.put(sb(d[o + 3])); bb.put(sb(d[o + 4])); bb.put(sb(d[o + 5])); bb.put(0)
-                bb.put(ub(d[o + 6])); bb.put(ub(d[o + 7])); bb.put(ub(d[o + 8]))
-                bb.put((d[o + 9] * 60f).roundToInt().coerceIn(0, 255).toByte())
-                o += LowPolyMeshBuilder.FLOATS_PER_VERTEX
-            }
-            bb.flip()
-            return bb
-        }
-
-        /** Let the upload buffer go (call after building a scene, so its memory isn't kept). */
-        fun freeStaging() { staging = null }
-    }
-
-    fun release() { if (count > 0) GLES30.glDeleteBuffers(1, vbo, 0) }
-}
 
 /**
  * Draws a level and flies the drone: the same shaders, camera, station "down", ships, ENGAGE autopilot and
@@ -93,7 +32,14 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
     private var uFogCol = 0; private var uFogDen = 0; private var uCam = 0; private var uAlpha = 0; private var uTint = 0; private var uNight = 0
     private val proj = FloatArray(16); private val view = FloatArray(16); private val vp = FloatArray(16)
     private val model = FloatArray(16); private val mvp = FloatArray(16)
-    private var solidMesh: GpuMesh? = null; private var glowMesh: GpuMesh? = null; private var skyMesh: GpuMesh? = null
+    private val world = WorldTiles(); private val frustum = Frustum()
+    private var wallProgram = 0; private val wallLoc = IntArray(11); private var dynRadius = FloatArray(0)
+    private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val drawMainFn: (GpuMesh) -> Unit = { drawWithModel(it) }
+    private val drawWallFn: (GpuMesh) -> Unit = { m ->
+        GLES30.glUniformMatrix4fv(wallLoc[0], 1, false, vp, 0); GLES30.glUniformMatrix4fv(wallLoc[1], 1, false, identity, 0); m.draw()
+    }
+    private var glowMesh: GpuMesh? = null; private var skyMesh: GpuMesh? = null
     private val dynMeshes = ArrayList<GpuMesh>(); private val dynLines = ArrayList<GpuMesh?>()
     private class DroneGpu(val body: GpuMesh, val edges: GpuMesh, val props: List<Pair<DroneModel.Prop, Array<GpuMesh>>>, val gimbal: Pair<DroneModel.Prop, Array<GpuMesh>>?)
     private val droneGpu = HashMap<String, DroneGpu>(); private val shipGpu = HashMap<String, GpuMesh>()
@@ -132,8 +78,10 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
             vec3 base = vCol; float emit = vEmit; vec3 glow = vec3(0.0);
             if (vEmit > 2.5) emit = uNight;          // night lights (emit 3): lanterns, fairy lights, glow after dark
             else if (vEmit > 1.5) {
-                // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position
+                // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position.
+                // Only the wall program has this code (WorldTiles draws walls separately), so every other pixel runs lighter.
                 emit = 0.0;
+#ifdef WALLS
                 if (abs(n.y) < 0.4) {
                     highp vec2 cell = vec2(dot(vWorld.xz, normalize(vec2(-n.z, n.x))) / 2.8, vWorld.y / 3.2);
                     highp vec2 id = floor(cell);
@@ -149,6 +97,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
                     base = mix(vCol, glass * (0.85 + 0.3 * h), win);
                     glow = vec3(1.0, 0.76, 0.45) * win * step(0.55, h) * uNight;
                 }
+#endif
             }
             float d = max(dot(n, normalize(uSunDir)), 0.0);
             float hemi = 0.55 + 0.45 * n.y;
@@ -180,16 +129,23 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         uFogDen = GLES30.glGetUniformLocation(program, "uFogDen"); uCam = GLES30.glGetUniformLocation(program, "uCam")
         uNight = GLES30.glGetUniformLocation(program, "uNight")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha"); uTint = GLES30.glGetUniformLocation(program, "uTint")
+        wallProgram = GLES30.glCreateProgram()
+        GLES30.glAttachShader(wallProgram, compile(GLES30.GL_VERTEX_SHADER, vs))
+        GLES30.glAttachShader(wallProgram, compile(GLES30.GL_FRAGMENT_SHADER, fs.replaceFirst("#version 300 es", "#version 300 es\n#define WALLS")))
+        GLES30.glLinkProgram(wallProgram)
+        listOf("uMVP", "uModel", "uSunDir", "uSunCol", "uAmb", "uFogCol", "uFogDen", "uNight", "uCam", "uAlpha", "uTint")
+            .forEachIndexed { i, nm -> wallLoc[i] = GLES30.glGetUniformLocation(wallProgram, nm) }
         shadowRing = GpuMesh(LowPolyMeshBuilder().apply { flatRing(0.22f, 0.29f, 0x3DFFB0) }.toArray())
     }
 
     // ---------------------------------------------------------------- level
     fun build() {
         val d = Scenarios.build(scenario, tier)
-        solidMesh?.release(); glowMesh?.release(); skyMesh?.release()
+        world.release(); glowMesh?.release(); skyMesh?.release()
         dynMeshes.forEach { it.release() }; dynMeshes.clear(); dynLines.forEach { it?.release() }; dynLines.clear()
-        solidMesh = GpuMesh(d.solid); glowMesh = GpuMesh(d.glow); skyMesh = GpuMesh(buildSky(d.env))
-        d.solid = FloatArray(0)             // on the graphics chip now
+        world.build(d.solid, d.lodNear, d.lodFar, d.lodNearTris, d.lodFarTris); glowMesh = GpuMesh(d.glow); skyMesh = GpuMesh(buildSky(d.env))
+        d.solid = FloatArray(0); d.lodNear = FloatArray(0); d.lodFar = FloatArray(0)      // on the graphics chip now
+        dynRadius = FloatArray(d.dynamics.size) { MeshChunks.radius(d.dynamics[it].mesh) }
         d.dynamics.forEach { dyn -> dynMeshes.add(GpuMesh(dyn.mesh)); dynLines.add(dyn.lines?.let { GpuMesh(it, GLES30.GL_LINES) }) }
         GpuMesh.freeStaging()
         data = d
@@ -206,7 +162,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
 
     fun reset() {
         val d = data ?: return
-        physics.ceiling = d.ceiling; physics.shell = d.shell; physics.upAt = d.upAt; setOrbit(d)
+        physics.ceiling = d.ceiling; physics.shell = d.shell; physics.upAt = d.upAt; physics.staticColliders = d.staticColliders; setOrbit(d)
         auto = null; engageState = 0
         physics.reset(d.spawn[0], d.spawn[1], d.spawn[2], d.spawn[3])
         d.gaps.forEach { it.inside = false }
@@ -247,7 +203,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         d.dynamics.forEach { it.update(sceneTime) }
         physics.mode = rateMode
         if (physics.kind != drone) physics.kind = drone
-        physics.ceiling = d.ceiling; physics.shell = d.shell; physics.upAt = d.upAt; setOrbit(d)
+        physics.ceiling = d.ceiling; physics.shell = d.shell; physics.upAt = d.upAt; physics.staticColliders = d.staticColliders; setOrbit(d)
         if (!autoStep(d, dt)) physics.step(dt, thr, pitchDeg, rollDeg, joyX, joyY, d.colliders, d.gaps, this, d.floorY)
         poseX = physics.x; poseY = physics.y; poseZ = physics.z
         poseYaw = physics.yaw; posePitch = physics.camPitch; poseRoll = physics.camRoll; poseSpeed = physics.speed
@@ -428,10 +384,17 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         if (p.sx != 1f || p.sy != 1f || p.sz != 1f) Matrix.scaleM(model, 0, p.sx, p.sy, p.sz)
     }
 
+    /** Can the camera see this moving object? (a sphere round its mesh, scaled) */
+    private fun inView(i: Int, p: Pose): Boolean {
+        val r = dynRadius.getOrNull(i) ?: return true
+        return frustum.sphere(p.x, p.y, p.z, r * maxOf(kotlin.math.abs(p.sx), kotlin.math.abs(p.sy), kotlin.math.abs(p.sz)))
+    }
+
     private fun renderView(sc: SceneData, w: Int, h: Int, fovY: Float, ex: Float, ey: Float, ez: Float, f: FloatArray, ux: Float, uy: Float, uz: Float, drawOwnDrone: Boolean) {
         Matrix.perspectiveM(proj, 0, fovY, w.toFloat() / h.coerceAtLeast(1), 0.05f, sc.far)
         Matrix.setLookAtM(view, 0, ex, ey, ez, ex + f[0], ey + f[1], ez + f[2], ux, uy, uz)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        frustum.set(vp)
         val env = sc.env
         GLES30.glUniform3f(uSunDir, env.sunDir[0], env.sunDir[1], env.sunDir[2])
         setColor(uSunCol, env.sun); setColor(uAmb, env.ambient); setColor(uFogCol, env.fog)
@@ -446,10 +409,21 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         GLES30.glDepthMask(true)
         GLES30.glUniform1f(uFogDen, env.fogDensity)
         Matrix.setIdentityM(model, 0)
-        solidMesh?.let { drawWithModel(it) }
+        world.prepare(frustum, ex, ey, ez)
+        world.drawMain(drawMainFn)
+        if (world.hasWalls) {
+            GLES30.glUseProgram(wallProgram)
+            GLES30.glUniform3f(wallLoc[2], env.sunDir[0], env.sunDir[1], env.sunDir[2])
+            setColor(wallLoc[3], env.sun); setColor(wallLoc[4], env.ambient); setColor(wallLoc[5], env.fog)
+            GLES30.glUniform1f(wallLoc[6], env.fogDensity)
+            GLES30.glUniform1f(wallLoc[7], ((0.95f - sunLum) / 0.5f).coerceIn(0f, 1f))
+            GLES30.glUniform3f(wallLoc[8], ex, ey, ez); GLES30.glUniform1f(wallLoc[9], 1f); GLES30.glUniform3f(wallLoc[10], 1f, 1f, 1f)
+            world.drawWalls(drawWallFn)
+            GLES30.glUseProgram(program)
+        }
         for (i in sc.dynamics.indices) {
             val d = sc.dynamics[i]
-            if (d.glow || !d.pose.visible) continue
+            if (d.glow || !d.pose.visible || !inView(i, d.pose)) continue
             poseModel(d.pose); drawWithModel(dynMeshes[i])
         }
         if (drawOwnDrone) drawDrone(sc)
@@ -459,7 +433,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
         glowMesh?.let { drawWithModel(it) }
         for (i in sc.dynamics.indices) {
             val d = sc.dynamics[i]
-            if (!d.glow || !d.pose.visible) continue
+            if (!d.glow || !d.pose.visible || !inView(i, d.pose)) continue
             poseModel(d.pose); drawWithModel(dynMeshes[i])
         }
         GLES30.glUniform1f(uAlpha, 0.85f)

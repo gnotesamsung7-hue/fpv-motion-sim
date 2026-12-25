@@ -126,7 +126,64 @@ interface FlightEvents {
  *  - trigger pushes forward along the camera direction, with inertia and drag
  *  - mini joystick: altitude (Y) and sideways crab/strafe (X)
  */
+/**
+ * Uniform grid (16 m cells, on X/Z) over the boxes that never move, so a collision check looks only at the
+ * boxes near the drone instead of all of them (Quezon City: 11,000+). Candidates come back in the list's own
+ * order, so pushes are applied in exactly the same order as a full scan: same result, far less work.
+ */
+class ColliderGrid(val boxes: List<Aabb>, val count: Int) {
+    private val cell = 16f
+    private var x0 = 0f; private var z0 = 0f; private var nx = 1; private var nz = 1
+    private var start = IntArray(1); private var items = IntArray(0)
+    private var big = IntArray(0)                  // boxes too large for the grid: always checked
+    private val mark = IntArray(count); private var stamp = 0
+    var cand = IntArray(64); private set
+    var n = 0; private set
+
+    init {
+        if (count > 0) {
+            var a = Float.MAX_VALUE; var b = Float.MAX_VALUE; var c = -Float.MAX_VALUE; var d = -Float.MAX_VALUE
+            for (i in 0 until count) { val o = boxes[i]; a = min(a, o.minX); b = min(b, o.minZ); c = max(c, o.maxX); d = max(d, o.maxZ) }
+            x0 = a; z0 = b
+            nx = ((c - a) / cell).toInt() + 1; nz = ((d - b) / cell).toInt() + 1
+            val cnt = IntArray(nx * nz + 1); val bigL = ArrayList<Int>()
+            fun span(o: Aabb, f: (Int) -> Unit) {
+                val i0 = ((o.minX - x0) / cell).toInt().coerceIn(0, nx - 1); val i1 = ((o.maxX - x0) / cell).toInt().coerceIn(0, nx - 1)
+                val k0 = ((o.minZ - z0) / cell).toInt().coerceIn(0, nz - 1); val k1 = ((o.maxZ - z0) / cell).toInt().coerceIn(0, nz - 1)
+                for (k in k0..k1) for (i in i0..i1) f(k * nx + i)
+            }
+            fun isBig(o: Aabb) = ((o.maxX - o.minX) / cell + 1) * ((o.maxZ - o.minZ) / cell + 1) > 256
+            for (j in 0 until count) { val o = boxes[j]; if (isBig(o)) bigL.add(j) else span(o) { cnt[it + 1]++ } }
+            for (i in 1 until cnt.size) cnt[i] += cnt[i - 1]
+            start = cnt.copyOf(); items = IntArray(cnt[cnt.size - 1]); val fill = cnt.copyOf()
+            for (j in 0 until count) { val o = boxes[j]; if (!isBig(o)) span(o) { items[fill[it]++] = j } }   // j rising: each cell sorted
+            big = bigL.toIntArray()
+        }
+    }
+
+    /** Indices of static boxes whose cells touch the X/Z rectangle, in list order. */
+    fun query(minX: Float, maxX: Float, minZ: Float, maxZ: Float) {
+        n = 0
+        if (count == 0) return
+        if (++stamp == Int.MAX_VALUE) { mark.fill(0); stamp = 1 }
+        fun add(j: Int) { if (mark[j] != stamp) { mark[j] = stamp; if (n == cand.size) cand = cand.copyOf(n * 2); cand[n++] = j } }
+        val i0 = ((minX - x0) / cell).toInt(); val i1 = ((maxX - x0) / cell).toInt()
+        val k0 = ((minZ - z0) / cell).toInt(); val k1 = ((maxZ - z0) / cell).toInt()
+        if (i1 >= 0 && k1 >= 0 && i0 < nx && k0 < nz) {
+            for (k in max(k0, 0)..min(k1, nz - 1)) for (i in max(i0, 0)..min(i1, nx - 1)) {
+                val c = k * nx + i
+                for (p in start[c] until start[c + 1]) add(items[p])
+            }
+        }
+        for (j in big) add(j)
+        java.util.Arrays.sort(cand, 0, n)
+    }
+}
+
 class FpvPhysicsEngine {
+    /** How many boxes at the start of the collider list never move (set from SceneData); -1 = check them all. */
+    var staticColliders = -1
+    private var grid: ColliderGrid? = null
     var x = 0f; var y = 1.5f; var z = 0f
     var yaw = 0f          // radians, + = turned right
     var camPitch = 0f     // radians
@@ -325,6 +382,14 @@ class FpvPhysicsEngine {
         }
     }
 
+    private fun gridFor(colliders: List<Aabb>): ColliderGrid? {
+        val sc = staticColliders
+        if (sc < 0 || sc > colliders.size) return null
+        val g = grid
+        if (g != null && g.boxes === colliders && g.count == sc) return g
+        return ColliderGrid(colliders, sc).also { grid = it }
+    }
+
     private fun collide(colliders: List<Aabb>, events: FlightEvents, floorY: Float) {
         // Ground / water floor
         if (y < floorY + radius) {
@@ -336,13 +401,22 @@ class FpvPhysicsEngine {
         }
         if (y > ceiling) { y = ceiling; if (vy > 0) vy = 0f }
         shell?.let { collideShell(it, events) }
-        for (b in colliders) {
+        val g = gridFor(colliders)
+        if (g == null) { for (b in colliders) pushOut(b, events); return }
+        val m = radius + 1f            // margin: a push moves the drone at most a radius per box
+        g.query(x - m, x + m, z - m, z + m)
+        for (i in 0 until g.n) pushOut(colliders[g.cand[i]], events)
+        for (i in g.count until colliders.size) pushOut(colliders[i], events)   // moving boxes (cars) come last, as in the list
+    }
+
+    private fun pushOut(b: Aabb, events: FlightEvents) {
+        run {      // (body unchanged from the old per-box loop)
             if (x < b.minX - radius || x > b.maxX + radius || y < b.minY - radius || y > b.maxY + radius ||
-                z < b.minZ - radius || z > b.maxZ + radius) continue
+                z < b.minZ - radius || z > b.maxZ + radius) return
             val cx = x.coerceIn(b.minX, b.maxX); val cy = y.coerceIn(b.minY, b.maxY); val cz = z.coerceIn(b.minZ, b.maxZ)
             var nx = x - cx; var ny = y - cy; var nz = z - cz
             val d = sqrt(nx * nx + ny * ny + nz * nz)
-            if (d >= radius) continue
+            if (d >= radius) return
             var push: Float
             if (d > 1e-5f) {
                 nx /= d; ny /= d; nz /= d; push = radius - d
@@ -395,14 +469,26 @@ class FpvPhysicsEngine {
                 if (gap > -s.skin) best = min(best, max(gap, 0f))
             }
         }
-        for (b in colliders) {
+        fun test(b: Aabb) {
             val dx = max(max(b.minX - x, 0f), x - b.maxX)
             val dy = max(max(b.minY - y, 0f), y - b.maxY)
             val dz = max(max(b.minZ - z, 0f), z - b.maxZ)
-            if (dx > best || dy > best || dz > best) continue
+            val lim = best + radius        // (was `best`: skipped boxes up to a radius too early, so the answer depended on list order)
+            if (dx > lim || dy > lim || dz > lim) return
             val d = sqrt(dx * dx + dy * dy + dz * dz) - radius
             if (d < best) best = d
         }
+        val g = gridFor(colliders)
+        if (g == null) { for (b in colliders) test(b); return max(best, 0f) }
+        // Grow the search square until it surely holds the nearest box (any box closer than R lies inside it).
+        var r = 8f
+        while (true) {
+            g.query(x - r, x + r, z - r, z + r)
+            for (i in 0 until g.n) test(colliders[g.cand[i]])
+            if (best + radius <= r || r > 99f + radius) break
+            r *= 2f
+        }
+        for (i in g.count until colliders.size) test(colliders[i])
         return max(best, 0f)
     }
 

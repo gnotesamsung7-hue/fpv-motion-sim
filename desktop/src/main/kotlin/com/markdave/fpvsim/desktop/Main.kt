@@ -35,6 +35,7 @@ class App(private val smokeDir: String?) {
     private var window = 0L
     private var fbW = 1280; private var fbH = 720
     private var showPerf = false
+    private val clock = FrameClock()            // steady frame times (period set from the monitor's refresh rate)
     private val version = App::class.java.getResource("/version.txt")?.readText()?.trim() ?: "dev"
     private lateinit var scene: Scene
     private val overlay = Overlay()
@@ -63,6 +64,7 @@ class App(private val smokeDir: String?) {
         if (window == 0L) throw IllegalStateException("Could not open a window with OpenGL 3.3. Update your graphics driver.")
         GLFW.glfwMakeContextCurrent(window)
         GLFW.glfwSwapInterval(1)
+        GLFW.glfwGetVideoMode(GLFW.glfwGetPrimaryMonitor())?.let { if (it.refreshRate() > 20) clock.period = 1f / it.refreshRate() }
         GL.createCapabilities()
         GL30.glBindVertexArray(GL30.glGenVertexArrays())      // core profile needs one bound
         setIcon()
@@ -126,7 +128,7 @@ class App(private val smokeDir: String?) {
         while (!GLFW.glfwWindowShouldClose(window)) {
             GLFW.glfwPollEvents()
             val now = System.nanoTime()
-            val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f); FramePerf.frame(now - last, now); last = now
+            val dt = clock.dt(((now - last) / 1e9f).coerceIn(0f, 0.05f)); FramePerf.frame(now - last, now); last = now
             val w = IntArray(1); val h = IntArray(1); GLFW.glfwGetFramebufferSize(window, w, h)
             fbW = maxOf(1, w[0]); fbH = maxOf(1, h[0])
             while (true) { val e = events.poll() ?: break; toast(e, 0x2DE2FF) }
@@ -383,6 +385,7 @@ class App(private val smokeDir: String?) {
             val t0 = System.nanoTime()
             repeat(n) {
                 val w = IntArray(1); val h = IntArray(1); GLFW.glfwGetFramebufferSize(window, w, h); fbW = maxOf(1, w[0]); fbH = maxOf(1, h[0])
+                FramePerf.verts = 0; FramePerf.draws = 0            // so a shot reports its own frame
                 if (fly) { scene.step(1f / 60f, thr, pitch, roll, 0f, 0f); scene.draw(fbW, fbH, 1f / 60f) } else { titleT += 1f / 60f; drawTitleBackground() }
                 drawOverlay(); overlay.draw(fbW, fbH)
                 if (it < n - 1) { GLFW.glfwSwapBuffers(window); GLFW.glfwPollEvents() }
@@ -399,7 +402,7 @@ class App(private val smokeDir: String?) {
             }
             ImageIO.write(im, "png", File(dir, "$name.png"))
             GLFW.glfwSwapBuffers(window)
-            println("SHOT $name ${fbW}x$fbH")
+            println("SHOT $name ${fbW}x$fbH, ${FramePerf.verts} vertices in ${FramePerf.draws} draws")
         }
         fun level(s: Scenario, craft: DroneKind, third: Boolean) {
             levelIdx = s.ordinal; ensureLevel(); scene.drone = craft; craftIdx = craft.ordinal; scene.thirdPerson = third; scene.reset(); inTitle = false

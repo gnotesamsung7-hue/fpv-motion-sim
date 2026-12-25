@@ -10,6 +10,7 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -19,66 +20,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * One vertex buffer of triangles. Built from 10 floats per vertex (LowPolyMeshBuilder), stored on the graphics
- * chip in 20 bytes: position (3 floats), normal (3 signed bytes), colour (3 bytes) and emit (1 byte, x60, so
- * 0.1 ... 3 stay exact). Half the memory and bandwidth of the old 40-byte layout; colours were 8-bit already.
- */
-class GpuMesh(data: FloatArray, private val mode: Int = GLES30.GL_TRIANGLES) {
-    val count = data.size / LowPolyMeshBuilder.FLOATS_PER_VERTEX
-    private val vbo = IntArray(1)
-
-    init {
-        if (count > 0) {
-            GLES30.glGenBuffers(1, vbo, 0)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-            val bb = pack(data, count)
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * STRIDE, bb, GLES30.GL_STATIC_DRAW)
-        }
-    }
-
-    fun draw() {
-        if (count == 0) return
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, STRIDE, 0)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_BYTE, true, STRIDE, 12)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_UNSIGNED_BYTE, true, STRIDE, 16)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_UNSIGNED_BYTE, false, STRIDE, 19)   // shader divides by 60
-        GLES30.glDrawArrays(mode, 0, count)
-        FramePerf.verts += count; FramePerf.draws++
-    }
-
-    companion object {
-        const val STRIDE = 20
-        private var staging: ByteBuffer? = null           // one reusable upload buffer (freed after a scene is built)
-
-        private fun pack(d: FloatArray, n: Int): ByteBuffer {
-            val need = n * STRIDE
-            var bb = staging
-            if (bb == null || bb.capacity() < need) { bb = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder()); staging = bb }
-            bb!!.clear()
-            fun sb(v: Float) = (v * 127f).roundToInt().coerceIn(-127, 127).toByte()
-            fun ub(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
-            var o = 0
-            for (i in 0 until n) {
-                bb.putFloat(d[o]); bb.putFloat(d[o + 1]); bb.putFloat(d[o + 2])
-                bb.put(sb(d[o + 3])); bb.put(sb(d[o + 4])); bb.put(sb(d[o + 5])); bb.put(0)
-                bb.put(ub(d[o + 6])); bb.put(ub(d[o + 7])); bb.put(ub(d[o + 8]))
-                bb.put((d[o + 9] * 60f).roundToInt().coerceIn(0, 255).toByte())
-                o += LowPolyMeshBuilder.FLOATS_PER_VERTEX
-            }
-            bb.flip()
-            return bb
-        }
-
-        /** Let the upload buffer go (call after building a scene, so its memory isn't kept). */
-        fun freeStaging() { staging = null }
-    }
-
-    fun release() {
-        if (count > 0) GLES30.glDeleteBuffers(1, vbo, 0)
-    }
-}
 
 /** Picks an RGBA8888 + depth config that can also feed the video encoder (EGL_RECORDABLE_ANDROID). */
 class RecordableConfigChooser : GLSurfaceView.EGLConfigChooser {
@@ -190,7 +131,15 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private var scene: SceneData? = null
     private var builtScenario: Scenario? = null
     private var builtTier: GapTier? = null
-    private var solidMesh: GpuMesh? = null
+    private val world = WorldTiles()           // the level's static 3D, in tiles (culling, nearest first, far trees)
+    private val frustum = Frustum()
+    private var wallProgram = 0; private val wallLoc = IntArray(11)   // building walls: same shaders + window code
+    private var dynRadius = FloatArray(0)
+    private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val drawMainFn: (GpuMesh) -> Unit = { drawWithModel(it) }
+    private val drawWallFn: (GpuMesh) -> Unit = { m ->
+        GLES30.glUniformMatrix4fv(wallLoc[0], 1, false, vp, 0); GLES30.glUniformMatrix4fv(wallLoc[1], 1, false, identity, 0); m.draw()
+    }
     private var glowMesh: GpuMesh? = null
     private var skyMesh: GpuMesh? = null
     private var peerMesh: GpuMesh? = null
@@ -242,8 +191,10 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
             vec3 base = vCol; float emit = vEmit; vec3 glow = vec3(0.0);
             if (vEmit > 2.5) emit = uNight;          // night lights (emit 3): lanterns, fairy lights, glow after dark
             else if (vEmit > 1.5) {
-                // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position
+                // Building wall (emit 2 from osm_city.py): windows floor by floor (3.2 m), 2.8 m apart, from world position.
+                // Only the wall program has this code (WorldTiles draws walls separately), so every other pixel runs lighter.
                 emit = 0.0;
+#ifdef WALLS
                 if (abs(n.y) < 0.4) {
                     highp vec2 cell = vec2(dot(vWorld.xz, normalize(vec2(-n.z, n.x))) / 2.8, vWorld.y / 3.2);
                     highp vec2 id = floor(cell);
@@ -259,6 +210,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
                     base = mix(vCol, glass * (0.85 + 0.3 * h), win);
                     glow = vec3(1.0, 0.76, 0.45) * win * step(0.55, h) * uNight;
                 }
+#endif
             }
             float d = max(dot(n, normalize(uSunDir)), 0.0);
             float hemi = 0.55 + 0.45 * n.y;
@@ -313,6 +265,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         uCam = GLES30.glGetUniformLocation(program, "uCam")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
         uTint = GLES30.glGetUniformLocation(program, "uTint")
+        wallProgram = GLES30.glCreateProgram()
+        GLES30.glAttachShader(wallProgram, compile(GLES30.GL_VERTEX_SHADER, vs))
+        GLES30.glAttachShader(wallProgram, compile(GLES30.GL_FRAGMENT_SHADER, fs.replaceFirst("#version 300 es", "#version 300 es\n#define WALLS")))
+        GLES30.glLinkProgram(wallProgram)
+        listOf("uMVP", "uModel", "uSunDir", "uSunCol", "uAmb", "uFogCol", "uFogDen", "uNight", "uCam", "uAlpha", "uTint")
+            .forEachIndexed { i, nm -> wallLoc[i] = GLES30.glGetUniformLocation(wallProgram, nm) }
         holoProgram = GLES30.glCreateProgram()
         GLES30.glAttachShader(holoProgram, compile(GLES30.GL_VERTEX_SHADER, vs))
         GLES30.glAttachShader(holoProgram, compile(GLES30.GL_FRAGMENT_SHADER, holoFs))
@@ -327,7 +285,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         // The GL context is new: any old buffers are gone, so rebuild everything.
-        builtScenario = null; solidMesh = null; glowMesh = null; skyMesh = null; dynMeshes.clear(); dynLines.clear()
+        builtScenario = null; world.forget(); glowMesh = null; skyMesh = null; dynMeshes.clear(); dynLines.clear()
         peerMesh = GpuMesh(LowPolyMeshBuilder().apply { droneModel(0xFF8A20) }.toArray())
         droneGpu.clear(); shipGpu.clear()
         titleCone = GpuMesh(buildTitleCone())
@@ -345,6 +303,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
 
     // ---------------------------------------------------------------- scene management
     @Volatile var rebuildScene = false      // set after the Car Chase race setup changes
+    val clock = FrameClock()                // steady frame times (MainActivity sets the screen's refresh rate)
     @Volatile var refreshEnv = false        // Quezon City time of day changed: new sky and light, same level (no rebuild)
     private var lastOState = -1; private var lastOSpd = 0f; private var lastOAp = 0f; private var lastOPe = 0f
 
@@ -362,11 +321,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         rebuildScene = false
         if (!CarModels.tried) return      // the chase cars are still loading (a moment after start)
         val data = Scenarios.build(s, t)
-        solidMesh?.release(); glowMesh?.release(); skyMesh?.release()
+        world.release(); glowMesh?.release(); skyMesh?.release()
         dynMeshes.forEach { it.release() }; dynMeshes.clear()
         dynLines.forEach { it?.release() }; dynLines.clear()
-        solidMesh = GpuMesh(data.solid)
-        data.solid = FloatArray(0)          // on the graphics chip now; a lost GL context rebuilds the level anyway
+        world.build(data.solid, data.lodNear, data.lodFar, data.lodNearTris, data.lodFarTris)
+        data.solid = FloatArray(0); data.lodNear = FloatArray(0); data.lodFar = FloatArray(0)   // on the graphics chip now
+        dynRadius = FloatArray(data.dynamics.size) { MeshChunks.radius(data.dynamics[it].mesh) }
         screenBlur.forget(); recBlur.forget()
         glowMesh = GpuMesh(data.glow)
         skyMesh = GpuMesh(buildSky(data.env))
@@ -379,7 +339,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         builtScenario = s; builtTier = t
         sceneTime = 0f
         flightLog.clear(); flightSeconds = 0f
-        physics.ceiling = data.ceiling; physics.shell = data.shell; physics.upAt = data.upAt; setOrbit(data)
+        physics.ceiling = data.ceiling; physics.shell = data.shell; physics.upAt = data.upAt; physics.staticColliders = data.staticColliders; setOrbit(data)
         auto = null
         physics.reset(data.spawn[0], data.spawn[1], data.spawn[2], data.spawn[3])
         Telemetry.streak = 0
@@ -431,7 +391,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     // ---------------------------------------------------------------- frame
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
-        val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1e9f).coerceIn(0f, 0.1f)
+        val dt = if (lastNs == 0L) 0.016f else clock.dt(((now - lastNs) / 1e9f).coerceIn(0f, 0.1f))
         if (lastNs != 0L) FramePerf.frame(now - lastNs, now)
         lastNs = now
         fpsCount++
@@ -479,7 +439,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         val phone = RemoteInput.active
         val usb = !phone && ControllerState.usbActive
         val thr = if (phone) RemoteInput.throttle else if (usb) ControllerState.throttle else TouchInput.throttle
-        physics.ceiling = sc.ceiling; physics.shell = sc.shell; physics.upAt = sc.upAt; setOrbit(sc)
+        physics.ceiling = sc.ceiling; physics.shell = sc.shell; physics.upAt = sc.upAt; physics.staticColliders = sc.staticColliders; setOrbit(sc)
         if (!autoStep(sc, dt)) physics.step(
             dt, thr,
             if (phone) RemoteInput.pitchDeg else if (usb) ControllerState.pitchDeg else TouchInput.pitchDeg,
@@ -935,6 +895,12 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
     private fun setColor(loc: Int, c: Int) =
         GLES30.glUniform3f(loc, (c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f)
 
+    /** Can the camera see this moving object? (a sphere round its mesh, scaled) */
+    private fun inView(i: Int, p: Pose): Boolean {
+        val r = dynRadius.getOrNull(i) ?: return true
+        return frustum.sphere(p.x, p.y, p.z, r * maxOf(abs(p.sx), abs(p.sy), abs(p.sz)))
+    }
+
     private fun drawWithModel(mesh: GpuMesh) {
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
         GLES30.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
@@ -958,6 +924,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         Matrix.perspectiveM(proj, 0, fovY, w.toFloat() / h.coerceAtLeast(1), 0.05f, sc.far)
         Matrix.setLookAtM(view, 0, ex, ey, ez, ex + f[0], ey + f[1], ez + f[2], ux, uy, uz)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        frustum.set(vp)
         val env = sc.env
         GLES30.glUniform3f(uSunDir, env.sunDir[0], env.sunDir[1], env.sunDir[2])
         setColor(uSunCol, env.sun); setColor(uAmb, env.ambient); setColor(uFogCol, env.fog)
@@ -978,10 +945,21 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         // Solid world
         GLES30.glUniform1f(uFogDen, env.fogDensity)
         Matrix.setIdentityM(model, 0)
-        solidMesh?.let { drawWithModel(it) }
+        world.prepare(frustum, ex, ey, ez)
+        world.drawMain(drawMainFn)
+        if (world.hasWalls) {
+            GLES30.glUseProgram(wallProgram)
+            GLES30.glUniform3f(wallLoc[2], env.sunDir[0], env.sunDir[1], env.sunDir[2])
+            setColor(wallLoc[3], env.sun); setColor(wallLoc[4], env.ambient); setColor(wallLoc[5], env.fog)
+            GLES30.glUniform1f(wallLoc[6], env.fogDensity)
+            GLES30.glUniform1f(wallLoc[7], ((0.95f - sunLum) / 0.5f).coerceIn(0f, 1f))
+            GLES30.glUniform3f(wallLoc[8], ex, ey, ez); GLES30.glUniform1f(wallLoc[9], 1f); GLES30.glUniform3f(wallLoc[10], 1f, 1f, 1f)
+            world.drawWalls(drawWallFn)
+            GLES30.glUseProgram(program)
+        }
         for (i in sc.dynamics.indices) {
             val d = sc.dynamics[i]
-            if (d.glow || !d.pose.visible) continue
+            if (d.glow || !d.pose.visible || !inView(i, d.pose)) continue
             poseModel(d.pose); drawWithModel(dynMeshes[i])
         }
         // Co-op friend's drone
@@ -1005,7 +983,7 @@ class FpvGlRenderer(private val context: Context, private val listener: Listener
         glowMesh?.let { drawWithModel(it) }
         for (i in sc.dynamics.indices) {
             val d = sc.dynamics[i]
-            if (!d.glow || !d.pose.visible) continue
+            if (!d.glow || !d.pose.visible || !inView(i, d.pose)) continue
             poseModel(d.pose); drawWithModel(dynMeshes[i])
         }
         GLES30.glUniform1f(uAlpha, 0.85f)

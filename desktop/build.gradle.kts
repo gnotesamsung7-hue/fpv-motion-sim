@@ -25,7 +25,7 @@ kotlin { jvmToolchain(17) }
 
 val shared = listOf(
     "Scenarios", "LowPolyMeshBuilder", "FpvPhysicsEngine", "Drones", "Cars", "Cities", "DroneModel",
-    "AutoPilot", "RemoteControllerLink", "MotionBlur", "FramePerf",
+    "AutoPilot", "RemoteControllerLink", "MotionBlur", "FramePerf", "MeshChunks", "GpuMesh",
 ).map { "com/markdave/fpvsim/$it.kt" }
 sourceSets {
     main {

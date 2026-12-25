@@ -110,6 +110,7 @@ class MainActivity : Activity(), FpvGlRenderer.Listener {
         renderer.drone = dronePref(renderer.requestedScenario)
         renderer.cam360 = prefs.getBoolean("cam360", true)
         renderer.holoDrone = prefs.getString("holoDrone", "neo") ?: "neo"
+        @Suppress("DEPRECATION") windowManager.defaultDisplay.refreshRate.let { if (it > 20f) renderer.clock.period = 1f / it }
 
         val root = FrameLayout(this)
         glView = GLSurfaceView(this).apply {

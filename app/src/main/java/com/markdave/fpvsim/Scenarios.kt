@@ -71,6 +71,10 @@ class SceneData(
     var engage: EngageSpot? = null      // where the ENGAGE autopilot can take over (Death Star tunnel)
     var upAt: ((Float, Float, Float, FloatArray) -> Unit)? = null   // station "down": up direction at a point (Death Star)
     var orbitGM = 0f                    // orbital physics in space around (0, 0, 0): gravity GM / r^2 (Death Star)
+    var staticColliders = -1            // how many boxes at the start of `colliders` never move (physics grid)
+    var lodNear = FloatArray(0)         // trees drawn near the camera (Quezon City), tiled with...
+    var lodFar = FloatArray(0)          // ...the simple far trees used for tiles beyond WorldTiles.LOD_DIST
+    var lodNearTris = 0; var lodFarTris = 0     // triangles per tree in each (same tree order), so tiles swap whole trees
 }
 
 /**
@@ -289,6 +293,7 @@ private class Kit {
         val all = ArrayList<Aabb>(colliders)
         dyn.forEach { d -> d.collider?.let { all.add(it) } }
         return SceneData(s, m.toArray(), g.toArray(), all, gaps, dyn, spawn, env, floorY, drone, targets, thirdPersonDefault)
+            .also { it.staticColliders = colliders.size }      // the moving boxes are appended after these
     }
 }
 
@@ -384,7 +389,11 @@ object Scenarios {
         // Traffic on the avenues: each one-way side of the dual roads, from the city file (osm_city.py --carriageways)
         if (city != null) for ((name, cars) in AVENUE_CARS) CityModels.path(city, name)?.let { (pts, lanes) -> avenueTraffic(k, pts, lanes, cars) }
         // Start on the path south of the Quezon Memorial Shrine, facing north toward it (QC sign in front)
-        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), qcEnv(), drone = "avata")
+        return k.finish(Scenario.QC_CIRCLE, floatArrayOf(-251f, 3f, 135f, 0f), qcEnv(), drone = "avata").also { sd ->
+            // trees come in two versions (osm_city.py --split-trees): full near the camera, simple far away
+            CityModels.qcTrees?.let { sd.lodNear = it.mesh; sd.lodNearTris = CityModels.groupTris(it) }
+            CityModels.qcTreesFar?.let { sd.lodFar = it.mesh; sd.lodFarTris = CityModels.groupTris(it) }
+        }
     }
 
     /** Cars driving round a closed road from the city file, each in its own lane at a steady speed (same lane, same speed: no overtaking). */
