@@ -33,7 +33,7 @@ class Scene(private val models: Map<String, DroneModel>) : FlightEvents {
     private val proj = FloatArray(16); private val view = FloatArray(16); private val vp = FloatArray(16)
     private val model = FloatArray(16); private val mvp = FloatArray(16)
     private val world = WorldTiles(); private val frustum = Frustum()
-    var lodDistance by world::lodDist          // smoke test only
+    var lodDistance by world::swapDist          // smoke test only
     private var wallProgram = 0; private val wallLoc = IntArray(11); private var dynRadius = FloatArray(0)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val drawMainFn: (GpuMesh) -> Unit = { drawWithModel(it) }
